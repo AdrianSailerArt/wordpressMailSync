@@ -190,6 +190,7 @@ function kk_render_map($events, $only = false) {
             'tiles' => $s['tiles'],
             'attribution' => $s['attribution'],
             'zustimmung' => kk_karte_zustimmung_noetig(),
+            'zeitzone' => wp_timezone_string(),
         ]) . ';', 'before');
     }
 

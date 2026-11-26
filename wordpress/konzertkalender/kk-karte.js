@@ -115,12 +115,23 @@
 
   const boxes = [];
 
+  /** Heutiges Datum (YYYY-MM-DD) in der Zeitzone der Website. */
+  const localToday = () => {
+    try {
+      const d = new Intl.DateTimeFormat('en-CA', { timeZone: cfg.zeitzone || undefined }).format(new Date());
+      return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
+    } catch (e) { return ''; }
+  };
+
   const setup = (box) => {
     const dataNode = box.querySelector('.kk-k-daten');
     const area = box.querySelector('.kk-k-flaeche');
     if (!dataNode || !area) return;
     let places = [];
     try { places = JSON.parse(dataNode.textContent || '[]'); } catch (e) { return; }
+    // aus einem alten Seiten-Cache: Termine vor heute weglassen
+    const today = localToday();
+    if (today) places = places.map((p) => ({ ...p, ev: p.ev.filter((e) => !e.d || e.d >= today) })).filter((p) => p.ev.length);
     if (!places.length) return;
 
     const consent = box.querySelector('.kk-k-zustimmung');

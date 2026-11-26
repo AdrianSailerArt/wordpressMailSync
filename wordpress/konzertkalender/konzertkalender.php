@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Konzertkalender
  * Description: Konzerttermine aus der Region (Freiburg, Karlsruhe, Schweiz) – werden über die REST-API befüllt und per Shortcode [konzertkalender] als Liste und Karte angezeigt.
- * Version: 0.6.0
+ * Version: 0.6.1
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Text Domain: konzertkalender
@@ -24,7 +24,7 @@
 
 if (!defined('ABSPATH')) exit;
 
-const KK_VERSION = '0.6.0';
+const KK_VERSION = '0.6.1';
 const KK_FILE = __FILE__;
 const KK_POST_TYPE = 'kk_event';
 const KK_FIELDS = ['uid', 'source', 'date', 'time', 'artists', 'venue', 'city', 'country', 'info', 'url', 'status'];
@@ -152,7 +152,22 @@ function kk_sync(WP_REST_Request $req) {
     }
     kk_geo_save($geo);
     kk_geo_schedule(); // Locations ohne Koordinaten im Hintergrund suchen
+    if ($result['created'] || $result['updated'] || $result['deleted']) kk_flush_page_cache();
     return $result;
+}
+
+/**
+ * Seiten-Cache leeren. Liste und Seitenleisten-Widget stehen fertig im HTML – ein Cache-Plugin
+ * (W3 Total Cache, WP Super Cache, WP Rocket, LiteSpeed …) liefert sonst alte Termine weiter aus.
+ * Das Widget steckt auf jeder Seite, darum der ganze Seiten-Cache. Eigene Caches über `kk_flush_cache`.
+ */
+function kk_flush_page_cache() {
+    if (function_exists('w3tc_flush_posts')) w3tc_flush_posts();
+    elseif (function_exists('w3tc_flush_all')) w3tc_flush_all();
+    if (function_exists('wp_cache_clear_cache')) wp_cache_clear_cache();
+    if (function_exists('rocket_clean_domain')) rocket_clean_domain();
+    do_action('litespeed_purge_all');
+    do_action('kk_flush_cache');
 }
 
 /** Kommende Termine, sortiert nach Beginn. */
@@ -217,21 +232,64 @@ add_action('rest_api_init', function () {
 
 /* ---------------------------------------------------------------- Aufräumen */
 
-register_activation_hook(__FILE__, function () {
-    if (!wp_next_scheduled('kk_cleanup')) wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'kk_cleanup');
-});
+/** Kurz nach Mitternacht (Zeitzone der Website) – dann fallen die Termine von gestern heraus. */
+function kk_next_midnight() {
+    return (new DateTimeImmutable('tomorrow', wp_timezone()))->getTimestamp() + 5 * MINUTE_IN_SECONDS;
+}
+
+/** Täglichen Job einplanen; ältere Versionen liefen zu einer beliebigen Uhrzeit, die wird einmal umgestellt. */
+function kk_schedule_cleanup() {
+    if (get_option('kk_cron') === 'mitternacht' && wp_next_scheduled('kk_cleanup')) return;
+    wp_clear_scheduled_hook('kk_cleanup');
+    wp_schedule_event(kk_next_midnight(), 'daily', 'kk_cleanup');
+    update_option('kk_cron', 'mitternacht', false);
+}
+
+register_activation_hook(__FILE__, 'kk_schedule_cleanup');
+add_action('init', 'kk_schedule_cleanup'); // ein Plugin-Update über ZIP löst den Aktivierungs-Hook nicht aus
 register_deactivation_hook(__FILE__, function () {
     wp_clear_scheduled_hook('kk_cleanup');
+    delete_option('kk_cron');
 });
 
-/** Termine, die länger als 7 Tage vorbei sind, löschen. */
+/** Jeden Tag: Seiten-Cache leeren (gestrige Termine verschwinden) und Termine löschen, die länger als 7 Tage vorbei sind. */
 add_action('kk_cleanup', function () {
     $ids = get_posts([
         'post_type' => KK_POST_TYPE, 'post_status' => 'any', 'numberposts' => 500, 'fields' => 'ids',
         'meta_query' => [['key' => 'kk_date', 'value' => wp_date('Y-m-d', time() - 7 * DAY_IN_SECONDS), 'compare' => '<', 'type' => 'CHAR']],
     ]);
     foreach ($ids as $id) wp_delete_post($id, true);
+    kk_flush_page_cache();
 });
+
+/**
+ * Sicherheitsnetz im Browser: Termine vor heute ausblenden, falls doch eine alte Seite aus einem Cache
+ * kommt (Server-Cache des Hosters, CDN, Browser) oder WP-Cron mangels Besuchern nicht rechtzeitig lief.
+ */
+add_action('wp_footer', function () {
+    if (!did_action('kk_rendered')) return;
+    $tz = wp_json_encode(wp_timezone_string());
+    ?>
+<script id="konzertkalender-heute">
+(function () {
+  var today;
+  try { today = new Intl.DateTimeFormat('en-CA', { timeZone: <?php echo $tz; ?> }).format(new Date()); } catch (e) { return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return;
+  var old = function (el) { var t = el.getAttribute('datetime'); return t && t < today; };
+  document.querySelectorAll('.konzertkalender time.kk-c-date').forEach(function (t) {
+    if (old(t)) { var li = t.closest('li'); if (li) li.remove(); }
+  });
+  document.querySelectorAll('.konzertkalender h3.kk-day').forEach(function (h) {
+    var t = h.querySelector('time');
+    if (!t || !old(t)) return;
+    var list = h.nextElementSibling;
+    if (list && list.classList.contains('kk-list')) list.remove();
+    h.remove();
+  });
+})();
+</script>
+    <?php
+}, 5);
 
 /* ---------------------------------------------------------------- Anzeige */
 
@@ -246,6 +304,7 @@ function kk_hinweis($text, $short = false) {
 
 /** Kurze Liste der nächsten Konzerte – für die Seitenleiste. */
 function kk_render_compact($events, $more_url = '', $hinweis = '') {
+    do_action('kk_rendered');
     ob_start();
     echo '<div class="konzertkalender kk-compact">';
     if (!$events) {
@@ -326,6 +385,7 @@ function kk_keep_params() {
  * karte="ja" zeigt über der Liste eine Karte der Locations (dieselbe Auswahl), karte="nur" nur die Karte.
  */
 function kk_shortcode($atts) {
+    do_action('kk_rendered');
     $atts = shortcode_atts(['tage' => 90, 'land' => '', 'ort' => '', 'location' => '', 'quelle' => '', 'limit' => 500, 'filter' => '', 'kompakt' => '', 'anzahl' => 8, 'link' => '', 'hinweis' => '', 'karte' => ''], $atts, 'konzertkalender');
     $karte = strtolower(trim((string) $atts['karte']));
     $map_only = $karte === 'nur';
@@ -574,6 +634,7 @@ add_action('save_post_' . KK_POST_TYPE, function ($post_id) {
     $e = kk_clean($raw, $old['source'] !== '' ? $old['source'] : 'manuell');
     if ($e) kk_save($post_id, $e);
     update_post_meta($post_id, 'kk_locked', empty($_POST['kk_locked']) ? '' : '1');
+    kk_flush_page_cache();
 });
 
 add_filter('manage_' . KK_POST_TYPE . '_posts_columns', function ($cols) {
