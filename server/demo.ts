@@ -116,7 +116,9 @@ export function demoDeps(store: Store, events?: LlmEvents): Deps {
     mailbox: {
       candidates: async (done = new Set()) => [...mails.values()].filter((m) => !done.has(m.messageId)),
       get: async (uid) => mails.get(uid) ?? null,
-      mark: async (uid) => void mails.delete(uid),
+      // erledigte Mails filtert die lokale Datenbank; sie bleiben da, damit man sie danach löschen kann
+      mark: async () => undefined,
+      delete: async (uid) => mails.delete(uid),
       status: () => [{ name: "redaktion@example.com", folder: "INBOX" }, { name: "presse@example.com", folder: "INBOX" }],
     },
     wordpress: {

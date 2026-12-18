@@ -15,6 +15,8 @@ export type Deps = {
     candidates(done?: Set<string>): Promise<PressMail[]>;
     get(uid: number): Promise<PressMail | null>;
     mark(uid: number, flag: typeof DONE_FLAG | typeof SKIPPED_FLAG): Promise<void>;
+    /** in den Papierkorb verschieben; false, wenn die Mail nicht mehr da ist */
+    delete(uid: number, messageId: string): Promise<boolean>;
     status?(): MailboxStatus[];
   };
   wordpress: {
@@ -91,6 +93,8 @@ export class Pipeline {
   private keys = new Map<number, string>();
   /** Hauptmail → ihre Dubletten aus dem letzten Abruf; werden beim Erledigen mit markiert */
   private dupes = new Map<number, PressMail[]>();
+  /** Veröffentlichte Mail → alle Exemplare, für das Löschen danach (sie können schon verschoben sein) */
+  private published = new Map<number, Pick<PressMail, "uid" | "messageId" | "subject">[]>();
   busy = false;
 
   constructor(private cfg: Config, private deps: Deps) {}
@@ -116,7 +120,9 @@ export class Pipeline {
 
   /** Mail samt Dubletten als erledigt merken: IMAP-Markierung (falls möglich) und lokale Datenbank. */
   private async markMail(mail: PressMail, flag: typeof DONE_FLAG | typeof SKIPPED_FLAG) {
-    for (const m of [mail, ...(this.dupes.get(mail.uid) ?? [])]) {
+    const copies = [mail, ...(this.dupes.get(mail.uid) ?? [])];
+    if (flag === DONE_FLAG) this.published.set(mail.uid, copies.map(({ uid, messageId, subject }) => ({ uid, messageId, subject })));
+    for (const m of copies) {
       this.deps.store.markProcessed(m.messageId, flag === DONE_FLAG ? "done" : "skipped");
       this.deps.store.saveFingerprint(fingerprint(m), m.subject);
       this.deps.store.deleteDraft(m.uid);
@@ -326,6 +332,29 @@ export class Pipeline {
       const mail = await this.mustGet(uid);
       await this.markMail(mail, SKIPPED_FLAG);
       this.log("skipped", mail.subject, "manuell übersprungen");
+    });
+  }
+
+  /** Mail samt Dubletten in den Papierkorb verschieben – aus der Liste oder nach dem Veröffentlichen. */
+  deleteMail(uid: number): Promise<void> {
+    return this.exclusive(async () => {
+      const published = this.published.get(uid);
+      const open = published ? [] : [await this.mustGet(uid), ...(this.dupes.get(uid) ?? [])];
+      const copies = published ?? open;
+      // Hauptmail zuletzt: scheitert ein Exemplar, bleibt sie in der Liste und das Löschen lässt sich wiederholen
+      let deleted = 0;
+      for (const m of copies.toReversed()) if (await this.deps.mailbox.delete(m.uid, m.messageId)) deleted++;
+      if (!deleted) throw new Error("Die Mail wurde im Postfach nicht mehr gefunden");
+
+      // wie beim Überspringen merken, damit später eintreffende Dubletten nicht wieder auftauchen
+      for (const m of open) {
+        this.deps.store.markProcessed(m.messageId, "skipped");
+        this.deps.store.saveFingerprint(fingerprint(m), m.subject);
+        this.deps.store.deleteDraft(m.uid);
+      }
+      this.dupes.delete(uid);
+      this.published.delete(uid);
+      this.log("deleted", copies[0]!.subject, `in den Papierkorb verschoben${deleted > 1 ? ` (${deleted} Exemplare)` : ""}`);
     });
   }
 

@@ -17,7 +17,8 @@ Mit **Vue-Dashboard** (Tailwind CSS, hell/dunkel): Postfach ansehen, Beiträge v
 die **Original-Mail so sehen wie im Mailprogramm** (abgeschottet, ohne Skripte) samt **Prüfliste**
 (Termine und Links aus der Mail gegen den Beitrag – fehlende, erfundene oder mit falschem Jahr fallen auf),
 generierten Text **wortweise mit der Original-Mail vergleichen**, Titel/Meta/Text bearbeiten,
-**Thumbnail und Bilder auswählen**, gezielt veröffentlichen oder überspringen, Verlauf aller Aktionen.
+**Thumbnail und Bilder auswählen**, gezielt veröffentlichen, überspringen oder
+**Mails löschen** (in den Papierkorb, auf Nachfrage auch direkt nach dem Veröffentlichen), Verlauf aller Aktionen.
 
 **10× am Tag** wird automatisch ein Vorschlag erzeugt – du bekommst eine
 **Chrome-Benachrichtigung** und entscheidest im Dashboard, ob er online geht.
@@ -79,8 +80,8 @@ Dieselbe Pressemitteilung in mehreren Postfächern wird **zusammengefasst** („
 auch wenn die Agentur sie einzeln verschickt hat (eigene Message-ID, persönliche Anrede, eigene
 Klick-Zähler). Verglichen wird der Text ohne Links; bei abweichendem Betreff müssen zusätzlich
 mindestens zwei Stichworte im Betreff übereinstimmen (meist Band und Album), damit Newsletter mit
-gleicher Vorlage nicht zusammengeworfen werden. Veröffentlichen oder Überspringen erledigt alle
-Exemplare. Kommt ein Exemplar erst später an, wird es automatisch als Dublette übersprungen
+gleicher Vorlage nicht zusammengeworfen werden. Veröffentlichen, Überspringen oder Löschen
+erledigt alle Exemplare. Kommt ein Exemplar erst später an, wird es automatisch als Dublette übersprungen
 (steht im Verlauf).
 
 ### Zeitpläne

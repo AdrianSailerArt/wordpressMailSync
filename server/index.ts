@@ -316,6 +316,10 @@ const api = new Hono()
     await pipeline.skip(uid(c));
     return c.json({ ok: true });
   })
+  .delete("/mails/:uid", async (c) => {
+    await pipeline.deleteMail(uid(c));
+    return c.json({ ok: true });
+  })
   // Testlauf: Entwürfe zeigen – veröffentlicht nichts
   .post("/run", async (c) => c.json(await pipeline.run()))
   .post("/suggest", async (c) => c.json(await pipeline.suggest()))

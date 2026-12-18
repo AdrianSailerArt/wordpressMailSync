@@ -76,6 +76,7 @@ function setup(mails: PressMail[]) {
       candidates: async (done = new Set()) => mails.filter((m) => !done.has(m.messageId)),
       get: async (uid) => mails.find((m) => m.uid === uid) ?? null,
       mark: async (uid, flag) => void marks.push([uid, flag]),
+      delete: async () => true,
       status: () => [{ name: "redaktion", folder: "INBOX" }, { name: "presse", folder: "INBOX" }],
     },
     wordpress: {

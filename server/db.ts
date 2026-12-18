@@ -7,7 +7,7 @@ import type { Fingerprint } from "./duplicates.ts";
 import type { LlmTrace } from "./llm-events.ts";
 import { ArticleSchema, type Article } from "./rewrite.ts";
 
-export type LogKind = "published" | "suggested" | "skipped" | "error" | "run";
+export type LogKind = "published" | "suggested" | "skipped" | "deleted" | "error" | "run";
 
 export interface LogEntry {
   id: number;

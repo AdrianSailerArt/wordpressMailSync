@@ -221,7 +221,35 @@ export class Mailboxes {
     const { box, uid } = this.box(id);
     return box.mark(uid, flag);
   }
+
+  delete(id: number, messageId: string): Promise<boolean> {
+    const { box, uid } = this.box(id);
+    return box.delete(uid, messageId);
+  }
 }
+
+type TrashClient = Pick<ImapFlow, "list" | "fetchOne" | "search" | "messageMove">;
+
+/**
+ * Verschiebt eine Mail aus dem geöffneten Ordner in den Papierkorb; false, wenn sie dort nicht liegt.
+ * Löscht nie endgültig: ohne Papierkorb gibt es einen Fehler.
+ */
+export const moveToTrash = async (client: TrashClient, uid: number, messageId: string): Promise<boolean> => {
+  // UID nur vertrauen, wenn dahinter wirklich diese Mail steckt – sonst über die Message-ID suchen
+  const msg = await client.fetchOne(String(uid), { envelope: true, uid: true }, { uid: true });
+  let target = msg && (msg.envelope?.messageId ?? `uid:${uid}`) === messageId ? uid : undefined;
+  if (target === undefined && !messageId.startsWith("uid:")) {
+    target = ((await client.search({ header: { "message-id": messageId } }, { uid: true })) || []).at(-1);
+  }
+  if (target === undefined) return false;
+
+  const trash = (await client.list()).find((f) => f.specialUse === "\\Trash")?.path;
+  if (!trash) throw new Error("Im Postfach wurde kein Papierkorb gefunden – die Mail wurde nicht gelöscht");
+  if (!(await client.messageMove(String(target), trash, { uid: true }))) {
+    throw new Error("Die Mail ließ sich nicht in den Papierkorb verschieben");
+  }
+  return true;
+};
 
 export class Mailbox {
   private maxAgeDays: () => number;
@@ -231,7 +259,7 @@ export class Mailbox {
   }
 
   /** Öffnet eine Verbindung, sperrt den Ordner und schließt beides wieder. */
-  private async withFolder<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+  private async withFolder<T>(fn: (client: ImapFlow) => Promise<T>, folder = this.cfg.folder): Promise<T> {
     const client = new ImapFlow({
       host: this.cfg.host,
       port: this.cfg.port,
@@ -240,7 +268,7 @@ export class Mailbox {
       logger: false,
     });
     await client.connect();
-    const lock = await client.getMailboxLock(this.cfg.folder);
+    const lock = await client.getMailboxLock(folder);
     try {
       return await fn(client);
     } finally {
@@ -295,5 +323,13 @@ export class Mailbox {
         await client.messageMove(String(uid), this.cfg.processedFolder, { uid: true });
       }
     });
+  }
+
+  /** In den Papierkorb; nach dem Veröffentlichen kann die Mail schon im Erledigt-Ordner liegen (mit neuer UID). */
+  async delete(uid: number, messageId: string): Promise<boolean> {
+    if (await this.withFolder((client) => moveToTrash(client, uid, messageId))) return true;
+    const { folder, processedFolder } = this.cfg;
+    if (!processedFolder || processedFolder === folder) return false;
+    return this.withFolder((client) => moveToTrash(client, uid, messageId), processedFolder);
   }
 }

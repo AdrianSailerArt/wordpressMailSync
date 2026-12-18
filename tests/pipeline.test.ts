@@ -22,6 +22,9 @@ const MAILS = [
 ];
 
 let marks: [number, string][];
+let deletes: number[];
+/** UIDs, die im Postfach nicht mehr zu finden sind */
+let missing: number[];
 let created: string[];
 let uploaded: { featured?: string; inline: string[] }[];
 let positions: number[][];
@@ -32,6 +35,8 @@ let rewrites: number;
 
 function pipeline() {
   marks = [];
+  deletes = [];
+  missing = [];
   created = [];
   uploaded = [];
   positions = [];
@@ -44,6 +49,7 @@ function pipeline() {
       candidates: async (done = new Set()) => MAILS.filter((m) => !done.has(m.messageId)),
       get: async (uid) => MAILS.find((m) => m.uid === uid) ?? null,
       mark: async (uid, flag) => void marks.push([uid, flag]),
+      delete: async (uid) => !missing.includes(uid) && !!deletes.push(uid),
     },
     wordpress: {
       postsToday: async () => today,
@@ -255,4 +261,51 @@ test("eigenes Beitragsbild: landet im Entwurf und wird beim Veröffentlichen hoc
   expect(article?.featured_image).toBe("cccccccccccc");
   await p.publish(4);
   expect(uploaded.at(-1)?.featured).toBe("eigen.png");
+});
+
+describe("Mail löschen", () => {
+  test("aus der Liste: in den Papierkorb, Entwurf weg, taucht nicht wieder auf", async () => {
+    const p = pipeline();
+    await p.preview(3);
+    await p.deleteMail(3);
+    expect(deletes).toEqual([3]);
+    const list = await p.listMails();
+    expect(list.some((m) => m.uid === 3)).toBe(false);
+    expect(created).toEqual([]);
+  });
+
+  test("nach dem Veröffentlichen: geht auch, wenn die Mail schon verschoben ist", async () => {
+    const p = pipeline();
+    await p.publish(4);
+    expect(deletes).toEqual([]);
+    const index = MAILS.findIndex((m) => m.uid === 4);
+    const [moved] = MAILS.splice(index, 1);
+    try {
+      await p.deleteMail(4);
+      expect(deletes).toEqual([4]);
+    } finally {
+      MAILS.splice(index, 0, moved!);
+    }
+  });
+
+  test("nicht gefunden: Fehler, die Mail bleibt in der Liste", async () => {
+    const p = pipeline();
+    missing = [3];
+    await expect(p.deleteMail(3)).rejects.toThrow("nicht mehr gefunden");
+    expect((await p.listMails()).some((m) => m.uid === 3)).toBe(true);
+  });
+
+  test("löscht alle Exemplare, die Hauptmail zuletzt", async () => {
+    const body = "Die Band Z veröffentlicht im März ihr neues Album und geht danach auf große Tour durch Deutschland, Österreich und die Schweiz.";
+    MAILS.push(mail(50, "Band Z – Album und Tour", body), mail(51, "Band Z – Album und Tour", body));
+    try {
+      const p = pipeline();
+      const main = (await p.listMails()).find((m) => m.subject.startsWith("Band Z"))!;
+      expect(main.duplicates).toHaveLength(1);
+      await p.deleteMail(main.uid);
+      expect(deletes).toEqual([main.duplicates[0]!.uid, main.uid]);
+    } finally {
+      MAILS.splice(-2);
+    }
+  });
 });

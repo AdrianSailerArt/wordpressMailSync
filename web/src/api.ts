@@ -182,7 +182,7 @@ export interface Status {
 export interface LogEntry {
   id: number;
   ts: string;
-  kind: "published" | "suggested" | "skipped" | "error" | "run";
+  kind: "published" | "suggested" | "skipped" | "deleted" | "error" | "run";
   subject: string;
   detail: string;
   link: string;
@@ -402,6 +402,8 @@ export const api = {
   saveDraft: (uid: number, article: Article) => call<Article>("PUT", `/mails/${uid}/draft`, article),
   publish: (uid: number) => call<{ id: number; link: string }>("POST", `/mails/${uid}/publish`),
   skip: (uid: number) => call<{ ok: true }>("POST", `/mails/${uid}/skip`),
+  /** Mail samt Dubletten in den Papierkorb des Postfachs verschieben */
+  deleteMail: (uid: number) => call<{ ok: true }>("DELETE", `/mails/${uid}`),
   run: () => call<RunResult>("POST", "/run"),
   suggest: () => call<{ suggested: { uid: number; title: string } | null; message: string }>("POST", "/suggest"),
   images: (uid: number) => call<MailImages>("GET", `/mails/${uid}/images`),

@@ -52,9 +52,13 @@ const accountCount = (name: string) => mails.value.filter((m) => inAccount(m, na
 
 const visible = computed(() => (filter.value === "drafts" ? accountMails.value.filter((m) => m.hasDraft) : accountMails.value));
 const draftCount = computed(() => accountMails.value.filter((m) => m.hasDraft).length);
-const busy = ref<"" | "preview" | "publish" | "skip" | "save">("");
+const busy = ref<"" | "preview" | "publish" | "skip" | "save" | "delete">("");
 const notice = ref("");
 const detail = ref<HTMLElement | null>(null);
+/** Gerade veröffentlichte Mail, zu der noch die Frage „auch löschen?“ offen ist */
+const published = ref<{ uid: number; subject: string; link: string; copies: number } | null>(null);
+const publishedBox = ref<HTMLElement | null>(null);
+const deletingUid = ref<number | null>(null);
 /** Läuft für die ausgewählte Mail gerade das Modell (per Klick oder vom Zeitplan)? */
 const liveRun = computed(() => (selected.value ? live.runs[selected.value.uid] ?? null : null));
 
@@ -136,34 +140,63 @@ async function save(edited: Article) {
   }
 }
 
-async function publish() {
+const publish = async () => {
   if (!selected.value) return;
-  const uid = selected.value.uid;
+  const { uid, subject, duplicates } = selected.value;
   // News ohne Musikbezug: erlaubt, aber nur nach ausdrücklicher Bestätigung
   if (article.value?.music === false && !confirm(
     `Achtung: Dieser Beitrag hat keinen Musikbezug${article.value.music_note ? ` (${article.value.music_note})` : ""}.\n\nTrotzdem veröffentlichen?`,
   )) return;
   const post = await act("publish", () => api.publish(uid));
   if (post) {
-    removeSelected();
-    notice.value = `Veröffentlicht: ${post.link}`;
+    removeMail(uid);
+    published.value = { uid, subject, link: post.link, copies: duplicates.length + 1 };
+    // Frage steht oben auf der Seite – dorthin springen und ansagen lassen
+    await nextTick();
+    publishedBox.value?.focus();
   }
-}
+};
 
-async function skip() {
+/** Verschiebt die Mail samt Dubletten in den Papierkorb; true, wenn es geklappt hat */
+const deleteMail = async (uid: number) => {
+  deletingUid.value = uid;
+  const result = await act("delete", () => api.deleteMail(uid));
+  deletingUid.value = null;
+  if (!result) return false;
+  removeMail(uid);
+  notice.value = "Mail in den Papierkorb verschoben.";
+  return true;
+};
+
+const deleteFromList = async (mail: MailSummary) => {
+  const copies = mail.duplicates.length + 1;
+  const what = copies > 1 ? `Alle ${copies} Exemplare dieser Mail` : "Diese Mail";
+  if (!confirm(
+    `${what} in den Papierkorb verschieben?\n\n${mail.subject || "(kein Betreff)"}${mail.hasDraft ? "\n\nDer Entwurf dazu wird ebenfalls gelöscht." : ""}`,
+  )) return;
+  await deleteMail(mail.uid);
+};
+
+const deletePublished = async () => {
+  if (published.value && (await deleteMail(published.value.uid))) published.value = null;
+};
+
+const skip = async () => {
   if (!selected.value) return;
   const uid = selected.value.uid;
-  if (await act("skip", () => api.skip(uid))) removeSelected();
-}
+  if (await act("skip", () => api.skip(uid))) removeMail(uid);
+};
 
-function removeSelected() {
-  mails.value = mails.value.filter((m) => m.uid !== selected.value?.uid);
-  selected.value = null;
-  article.value = null;
-  original.value = null;
-  images.value = null;
+const removeMail = (uid: number) => {
+  mails.value = mails.value.filter((m) => m.uid !== uid);
+  if (selected.value?.uid === uid) {
+    selected.value = null;
+    article.value = null;
+    original.value = null;
+    images.value = null;
+  }
   emit("changed");
-}
+};
 
 // Hat der Zeitplan für die geöffnete Mail gerade einen Entwurf fertig geschrieben → anzeigen
 watch(() => (selected.value ? live.finished[selected.value.uid] : 0), (n) => {
@@ -178,7 +211,22 @@ onMounted(load);
 
 <template>
   <div v-if="error" class="alert alert-error mb-4"><Icon name="alert" class="mt-0.5" /><span class="min-w-0 break-words">{{ error }}</span></div>
-  <div v-if="notice" class="alert alert-ok mb-4"><Icon name="check" class="mt-0.5" /><span class="min-w-0 truncate">{{ notice }}</span></div>
+  <div v-if="notice" role="status" class="alert alert-ok mb-4"><Icon name="check" class="mt-0.5" /><span class="min-w-0 truncate">{{ notice }}</span></div>
+  <section v-if="published" ref="publishedBox" tabindex="-1" aria-labelledby="published-question" class="alert alert-ok mb-4 scroll-mt-20 flex-wrap items-center">
+    <Icon name="check" />
+    <div class="min-w-0 flex-1 basis-64">
+      <p class="break-words">Veröffentlicht: <a :href="published.link" target="_blank" rel="noopener" class="underline underline-offset-2">{{ published.link }}</a></p>
+      <p id="published-question" class="mt-1 font-medium">
+        {{ published.copies > 1 ? `Alle ${published.copies} Exemplare der Mail` : "Mail" }} „{{ published.subject || "(kein Betreff)" }}“ jetzt löschen?
+      </p>
+    </div>
+    <div class="flex gap-2">
+      <button class="btn" :disabled="!!busy" @click="published = null">Behalten</button>
+      <button class="btn btn-danger" :disabled="!!busy" title="In den Papierkorb des Postfachs verschieben" @click="deletePublished">
+        <Icon name="trash" />{{ deletingUid === published.uid ? "Wird gelöscht …" : "Mail löschen" }}
+      </button>
+    </div>
+  </section>
 
   <div class="grid items-start gap-6 xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1fr)]">
     <!-- Liste -->
@@ -234,9 +282,9 @@ onMounted(load);
         <template v-if="account"><br /><button class="mt-2 text-xs underline underline-offset-2" @click="account = ''">Alle Postfächer zeigen</button></template>
       </div>
       <ul v-else class="max-h-[45vh] divide-y xl:max-h-[calc(100dvh-14rem)] divide-zinc-950/5 overflow-y-auto dark:divide-white/5">
-        <li v-for="m in visible" :key="m.uid">
+        <li v-for="m in visible" :key="m.uid" class="relative">
           <button
-            class="relative w-full px-4 py-3 text-left transition-colors"
+            class="relative w-full py-3 pr-12 pl-4 text-left transition-colors"
             :class="selected?.uid === m.uid ? 'bg-zinc-950/[0.05] dark:bg-white/[0.06]' : 'hover:bg-zinc-950/[0.025] dark:hover:bg-white/[0.03]'"
             @click="select(m)"
           >
@@ -260,6 +308,15 @@ onMounted(load);
                 :title="`Dieselbe Mail auch in: ${m.duplicates.map((d) => d.account).join(', ')} – zusammengefasst`"
               >{{ m.duplicates.length + 1 }}× erhalten</span>
             </div>
+          </button>
+          <button
+            class="btn btn-danger btn-icon absolute! top-2 right-1.5 border-transparent bg-transparent dark:border-transparent dark:bg-transparent"
+            :disabled="!!busy"
+            :aria-label="`Mail löschen: ${m.subject || '(kein Betreff)'}`"
+            title="Mail löschen"
+            @click="deleteFromList(m)"
+          >
+            <Icon name="trash" :size="15" :class="deletingUid === m.uid && 'animate-pulse'" />
           </button>
         </li>
       </ul>
@@ -302,7 +359,7 @@ onMounted(load);
                   {{ d.account || "gleiches Postfach" }} · {{ d.sender.replace(/<.*>/, "").trim() || d.sender }} · {{ formatDate(d.date) }}<template v-if="d.subject !== selected.subject"> · „{{ d.subject }}“</template>
                 </li>
               </ul>
-              <p class="mt-1 opacity-70">Veröffentlichen oder Überspringen erledigt alle Exemplare.</p>
+              <p class="mt-1 opacity-70">Veröffentlichen, Überspringen oder Löschen erledigt alle Exemplare.</p>
             </div>
           </div>
         </div>
