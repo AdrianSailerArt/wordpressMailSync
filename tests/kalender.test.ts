@@ -12,6 +12,7 @@ import { filterVaddi, looksLikeMusic, parseDescription, parseVaddi } from "../se
 import { parseZ7, parseZ7Detail } from "../server/kalender/z7.ts";
 import { parseRegioactive } from "../server/kalender/regioactive.ts";
 import { Store } from "../server/db.ts";
+import { localDate } from "../server/wordpress.ts";
 
 const quellen = loadQuellen("kalender/quellen.json");
 
@@ -326,7 +327,10 @@ describe("Schneller abrufen", () => {
 
   test("unveränderte Seiten liest das Modell kein zweites Mal; Quellen ohne Modell laufen nebenher", async () => {
     let llmCalls = 0;
-    const page = `<html><body><h1>Programm</h1>${Array.from({ length: 8 }, (_, i) => `<p>${i + 10}.11. Band ${i} live im Club, VVK 20 €</p>`).join("")}</body></html>`;
+    // Termine ab heute in zehn Tagen – feste Daten wären irgendwann vorbei und fielen dann heraus
+    const dates = Array.from({ length: 8 }, (_, i) => localDate("Europe/Berlin", new Date(Date.now() + (i + 10) * 86_400_000)));
+    const dayMonth = (date: string) => `${Number(date.slice(8))}.${Number(date.slice(5, 7))}.`;
+    const page = `<html><body><h1>Programm</h1>${dates.map((date, i) => `<p>${dayMonth(date)} Band ${i} live im Club, VVK 20 €</p>`).join("")}</body></html>`;
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
@@ -334,7 +338,7 @@ describe("Schneller abrufen", () => {
         if (url.pathname === "/api/chat") {
           llmCalls++;
           await Bun.sleep(300); // das „Modell“ rechnet
-          const events = Array.from({ length: 8 }, (_, i) => ({ date: `2026-11-${i + 10}`, time: "", artists: [`Band ${i}`], title: "", info: "", venue: "", status: "" }));
+          const events = dates.map((date, i) => ({ date, time: "", artists: [`Band ${i}`], title: "", info: "", venue: "", status: "" }));
           return new Response(`${JSON.stringify({ message: { content: JSON.stringify({ events }) }, done: true })}\n`);
         }
         if (url.pathname === "/z7") return new Response(""); // leere Z7-Seite: 0 Termine, aber sofort fertig
