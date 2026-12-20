@@ -1,5 +1,20 @@
 /** Typisierter Zugriff auf die REST-API des Servers. */
 
+import type { InternalLink } from "../../shared/related";
+import type { Embargo, PostUpdateView, Replacement } from "../../shared/editorial";
+import type { SeoEdit, SeoProposal } from "../../shared/seo";
+import type { Insights, SpeedState, Statistics, StatisticsRange } from "../../server/statistics-types";
+
+export type * from "../../server/statistics-types";
+
+export type { SeoProposal };
+export type { Embargo, InternalLink, PostUpdateView, Replacement };
+
+export type SocialTexts = { instagram: string; facebook: string };
+
+/** Veröffentlichter Beitrag der Website */
+export type WpPost = { id: number; title: string; link: string; date: string; /** gemeinsame Begriffe, nur bei Vorschlägen */ matched?: string[] };
+
 export interface Article {
   relevant: boolean;
   reason: string;
@@ -27,6 +42,10 @@ export interface Article {
   music?: boolean;
   /** warum kein Musikbezug */
   music_note?: string;
+  /** eigene Beiträge unter „Mehr zum Thema“ */
+  internal_links?: InternalLink[];
+  /** Texte zum Kopieren – gehen nicht nach WordPress */
+  social?: SocialTexts;
 }
 
 export interface WpCategory {
@@ -149,6 +168,8 @@ export interface MailSummary {
   account: string;
   /** dieselbe Mail aus anderen Postfächern – zusammengefasst, wird mit erledigt */
   duplicates: { uid: number; account: string; sender: string; subject: string; date: string }[];
+  /** Sperrfrist aus der Mail; active=false: schon vorbei */
+  embargo: Embargo | null;
 }
 
 export interface MailboxStatus {
@@ -182,7 +203,7 @@ export interface Status {
 export interface LogEntry {
   id: number;
   ts: string;
-  kind: "published" | "suggested" | "skipped" | "deleted" | "error" | "run";
+  kind: "published" | "updated" | "suggested" | "skipped" | "deleted" | "error" | "run";
   subject: string;
   detail: string;
   link: string;
@@ -202,16 +223,26 @@ export interface MailLink {
   blocked: boolean;
 }
 
-export interface OriginalMail {
+export type MailAttachment = {
+  filename: string; contentType: string; size: number;
+  /** gelesener Inhalt (PDF, Word) */
+  text?: string;
+  /** warum der Inhalt fehlt oder gekürzt ist */
+  note?: string;
+};
+
+export type OriginalMail = {
   subject: string;
   sender: string;
   to: string;
   date: string;
   body: string;
+  /** Mailtext samt gelesener Anhänge */
+  fullText: string;
   hasHtml: boolean;
-  attachments: { filename: string; contentType: string; size: number }[];
+  attachments: MailAttachment[];
   links: MailLink[];
-}
+};
 
 export interface KonzertEvent {
   uid: string;
@@ -299,9 +330,10 @@ export interface Setup {
     seoPlugin: "yoast" | "rankmath" | "none"; status: "publish" | "draft" | "pending"; featuredImage: boolean; ready: boolean;
   };
   mail: { maxAgeDays: number };
-  limits: { perRun: number; timezone: string; suggestSchedule: string };
+  limits: { perRun: number; timezone: string; suggestSchedule: string; rankSuggestions: boolean };
   llm: { ollamaUrl: string; mlxUrl: string; opencodeUrl: string; openaiUrl: string; claudeModel: string };
   kalender: { status: "publish" | "draft"; auto: boolean; schedule: string } | null;
+  statistics: { weekly: boolean; warnings: boolean };
   server: { host: string; port: number; hasPassword: boolean; fromEnv: { host: boolean; port: boolean } };
   keys: { anthropic: boolean; openai: boolean; ticketmaster: boolean };
   mailAccounts: number;
@@ -315,6 +347,7 @@ export interface SetupInput {
   limits?: Patch<Setup["limits"]>;
   llm?: Patch<Setup["llm"]>;
   kalender?: Patch<NonNullable<Setup["kalender"]>>;
+  statistics?: Patch<Setup["statistics"]>;
   server?: { host?: string; port?: number; password?: string | null };
   keys?: { anthropic?: string | null; openai?: string | null; ticketmaster?: string | null };
   done?: boolean;
@@ -391,6 +424,19 @@ export const api = {
   status: () => call<Status>("GET", "/status"),
   mails: () => call<{ mails: MailSummary[]; mailboxes: MailboxStatus[] }>("GET", "/mails"),
   log: () => call<LogEntry[]>("GET", "/log"),
+  /** refresh: Zwischenspeicher (eine Stunde) übergehen */
+  statistics: (days: StatisticsRange, refresh = false) => call<Statistics>("GET", `/statistics?days=${days}${refresh ? "&refresh=1" : ""}`),
+  /** ignored: ausgeblendete Suchbegriffe der SEO-Chancen */
+  insights: (days: StatisticsRange, refresh = false) => call<Insights & { ignored: string[]; seoChanged: Record<string, string> }>("GET", `/statistics/insights?days=${days}${refresh ? "&refresh=1" : ""}`),
+  ignoreQuery: (query: string, ignored: boolean) => call<string[]>("PUT", "/statistics/ignored", { query, ignored }),
+  /** Vorschläge für den SEO-Titel eines Beitrags aus den SEO-Chancen */
+  seoProposal: (link: string, days: StatisticsRange) => call<SeoProposal>("POST", `/statistics/seo-titles?days=${days}`, { link }),
+  /** freigeben; gibt alle geänderten Beiträge mit Zeitpunkt zurück */
+  publishSeo: (edit: SeoEdit) => call<Record<string, string>>("PUT", "/statistics/seo-titles", edit),
+  speed: () => call<SpeedState>("GET", "/statistics/speed"),
+  measureSpeed: () => call<SpeedState>("POST", "/statistics/speed"),
+  /** Wochenbericht sofort als Mitteilung schicken */
+  sendReport: () => call<{ title: string; body: string }>("POST", "/statistics/report"),
   original: (uid: number) => call<OriginalMail>("GET", `/mails/${uid}`),
   originalHtmlUrl: (uid: number, images: boolean) => `/api/mails/${uid}/html${images ? "?images=1" : ""}`,
   originalHtml: async (uid: number, images: boolean) => {
@@ -401,6 +447,17 @@ export const api = {
   preview: (uid: number, refresh = false) => call<Article>("POST", `/mails/${uid}/preview${refresh ? "?refresh=1" : ""}`),
   saveDraft: (uid: number, article: Article) => call<Article>("PUT", `/mails/${uid}/draft`, article),
   publish: (uid: number) => call<{ id: number; link: string }>("POST", `/mails/${uid}/publish`),
+  /** passende veröffentlichte Beiträge zum gespeicherten Entwurf */
+  relatedPosts: (uid: number) => call<{ items: WpPost[]; available: boolean }>("GET", `/mails/${uid}/related`),
+  searchPosts: (search: string) => call<WpPost[]>("GET", `/wp/posts?search=${encodeURIComponent(search)}`),
+  /** Social-Media-Texte schreiben; gibt den ergänzten Entwurf zurück */
+  writeSocial: (uid: number) => call<Article>("POST", `/mails/${uid}/social`),
+  /** begonnene Aktualisierung eines veröffentlichten Beitrags */
+  postUpdate: (uid: number) => call<PostUpdateView | null>("GET", `/mails/${uid}/update`),
+  createPostUpdate: (uid: number, postId: number) => call<PostUpdateView>("POST", `/mails/${uid}/update`, { postId }),
+  savePostUpdate: (uid: number, edit: { note_html: string; replacements: Replacement[] }) => call<PostUpdateView>("PUT", `/mails/${uid}/update`, edit),
+  discardPostUpdate: (uid: number) => call<{ ok: true }>("DELETE", `/mails/${uid}/update`),
+  publishPostUpdate: (uid: number) => call<{ id: number; link: string }>("POST", `/mails/${uid}/update/publish`),
   skip: (uid: number) => call<{ ok: true }>("POST", `/mails/${uid}/skip`),
   /** Mail samt Dubletten in den Papierkorb des Postfachs verschieben */
   deleteMail: (uid: number) => call<{ ok: true }>("DELETE", `/mails/${uid}`),
@@ -460,3 +517,16 @@ export const api = {
 
 export const formatDate = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "–";
+
+export const formatNumber = (n: number) => n.toLocaleString("de-DE", { maximumFractionDigits: 0 });
+/** „2026-12-17“ → „17.12.“ */
+export const formatDay = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}.`;
+/** Mittelwerte: eine Nachkommastelle, ganze Zahlen ohne */
+export const formatAverage = (n: number) => n.toLocaleString("de-DE", { maximumFractionDigits: 1 });
+/** 95 → „1:35 min“, 22 → „22 s“ */
+export const formatDuration = (seconds: number) => {
+  const s = Math.round(seconds);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min`;
+};
+/** Position bei Google, immer mit einer Nachkommastelle */
+export const formatPosition = (n: number) => n.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });

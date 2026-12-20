@@ -29,6 +29,9 @@ let created: string[];
 let uploaded: { featured?: string; inline: string[] }[];
 let positions: number[][];
 let notified: string[];
+let messages: { title: string; url: string }[];
+let notifyFails: boolean;
+let mailboxError: string | undefined;
 let postedVideos: string[][];
 let today: number;
 let rewrites: number;
@@ -41,6 +44,9 @@ function pipeline() {
   uploaded = [];
   positions = [];
   notified = [];
+  messages = [];
+  notifyFails = false;
+  mailboxError = undefined;
   postedVideos = [];
   rewrites = 0;
   return new Pipeline(cfg, {
@@ -49,6 +55,7 @@ function pipeline() {
       candidates: async (done = new Set()) => MAILS.filter((m) => !done.has(m.messageId)),
       get: async (uid) => MAILS.find((m) => m.uid === uid) ?? null,
       mark: async (uid, flag) => void marks.push([uid, flag]),
+      status: () => [{ nr: 1, name: "Redaktion", folder: "INBOX", error: mailboxError }],
       delete: async (uid) => !missing.includes(uid) && !!deletes.push(uid),
     },
     wordpress: {
@@ -81,7 +88,13 @@ function pipeline() {
         contentType: "image/jpeg", width: 1600, height: 900, bytes: 1, data: Buffer.from("x"),
       }),
     },
-    notifier: { notify: async (n) => void notified.push(n.body) },
+    notifier: {
+      notify: async (n) => {
+        notified.push(n.body);
+        messages.push({ title: n.title, url: n.url });
+        if (notifyFails) throw new Error("Push-Dienst nicht erreichbar");
+      },
+    },
     rewriter: {
       rewrite: async (m) => {
         rewrites++;
@@ -306,6 +319,121 @@ describe("Mail löschen", () => {
       expect(deletes).toEqual([main.duplicates[0]!.uid, main.uid]);
     } finally {
       MAILS.splice(-2);
+    }
+  });
+});
+
+describe("Mitteilungen", () => {
+  test("Entwurf fertig: nur wenn wirklich neu geschrieben wurde", async () => {
+    const p = pipeline();
+    await p.preview(4);
+    await p.preview(4);
+    expect(messages).toEqual([{ title: "Entwurf fertig", url: "/?mail=4" }]);
+    await p.preview(4, true);
+    expect(messages).toHaveLength(2);
+  });
+
+  test("nicht relevante Mail: keine Mitteilung", async () => {
+    const p = pipeline();
+    await p.preview(2);
+    expect(messages).toEqual([]);
+  });
+
+  test("veröffentlicht: verlinkt den Beitrag", async () => {
+    const p = pipeline();
+    await p.publish(3);
+    expect(messages).toEqual([{ title: "Beitrag veröffentlicht", url: "https://wp/x" }]);
+    expect(notified).toEqual(["Band X – Tour 2027"]);
+  });
+
+  test("gescheiterte Mitteilung hält das Veröffentlichen nicht auf", async () => {
+    const p = pipeline();
+    notifyFails = true;
+    expect((await p.publish(3)).link).toBe("https://wp/x");
+  });
+
+  test("Postfach nicht erreichbar: einmal melden, nach der Behebung wieder", async () => {
+    const p = pipeline();
+    mailboxError = "Anmeldung abgelehnt";
+    await p.listMails();
+    await p.listMails();
+    expect(messages).toEqual([{ title: "Postfach nicht erreichbar", url: "/#einstellungen" }]);
+    mailboxError = undefined;
+    await p.listMails();
+    mailboxError = "Zeitüberschreitung";
+    await p.listMails();
+    expect(messages).toHaveLength(2);
+  });
+});
+
+describe("Beitrag aktualisieren und Reihenfolge der Vorschläge", () => {
+  /** Pipeline mit einem veröffentlichten Beitrag, einer Modellantwort und der Statistik als Attrappe */
+  const setup = () => {
+    const p = pipeline();
+    const deps = (p as unknown as { deps: import("../server/pipeline.ts").Deps }).deps;
+    const post = { id: 7, title: "Band X", link: "https://wp/band-x", content: "<p>14.03. Köln</p>", modified: "a" };
+    const written: string[] = [];
+    deps.wordpress.editablePost = async () => ({ ...post });
+    deps.wordpress.updateContent = async (id, content) => {
+      written.push(content);
+      return { id, link: post.link };
+    };
+    deps.rewriter.compose = async (task) => task.parse(task.name === "update"
+      ? { reason: "verlegt", note_html: "<p>Köln ist verlegt.</p>", replacements: [{ old: "14.03. Köln", new: "22.03. Köln" }] }
+      : { instagram: "Text für Instagram mit Inhalt", facebook: "Text für Facebook mit Inhalt" });
+    return { p, post, written, store: deps.store };
+  };
+
+  test("erst die Freigabe ändert den Beitrag, danach ist die Mail erledigt", async () => {
+    const { p, written, store } = setup();
+    const view = await p.createPostUpdate(3, 7);
+    expect(view.result).toContain("<p>22.03. Köln</p>");
+    expect(written).toEqual([]);
+    expect(marks).toEqual([]);
+    await p.savePostUpdate(3, { note_html: "", replacements: view.replacements });
+    await p.publishPostUpdate(3);
+    expect(written).toEqual(["<p>22.03. Köln</p>"]);
+    expect(created).toEqual([]);
+    expect(marks).toEqual([[3, DONE_FLAG]]);
+    expect(store.getPostUpdate(3)).toBeNull();
+    expect(store.recentLog()[0]).toMatchObject({ kind: "updated", link: "https://wp/band-x" });
+  });
+
+  test("in WordPress geänderter Beitrag und wirkungslose Aktualisierung werden nicht überschrieben", async () => {
+    const { p, post, written } = setup();
+    await p.createPostUpdate(3, 7);
+    post.content = "<p>von Hand geändert</p>";
+    expect(p.publishPostUpdate(3)).rejects.toThrow("inzwischen in WordPress geändert");
+    await p.savePostUpdate(3, { note_html: "", replacements: [] });
+    expect(p.publishPostUpdate(3)).rejects.toThrow("ändert nichts");
+    expect(written).toEqual([]);
+    expect(marks).toEqual([]);
+  });
+
+  test("Social-Texte stehen im Entwurf", async () => {
+    const { p, store } = setup();
+    expect(p.social(3)).rejects.toThrow("noch keinen Entwurf");
+    await p.preview(3);
+    await p.social(3);
+    expect(store.getDraft(3)?.social?.facebook).toContain("Facebook");
+  });
+
+  test("Vorschlag nach Erfolg, jeder dritte nach Eingang; ohne Statistik nach Eingang", async () => {
+    const ranked = async (count: string, ranker: Parameters<Pipeline["useRanker"]>[0]) => {
+      const { p, store } = setup();
+      store.setSetting("suggest_count", count);
+      cfg.limits.rankSuggestions = true;
+      p.useRanker(ranker);
+      return (await p.suggest()).suggested?.uid;
+    };
+    const albums = async () => (m: { subject: string }) => ({ score: m.subject.includes("Album") ? 2 : 1, reason: "" });
+    try {
+      expect(await ranked("0", albums)).toBe(4);
+      expect(await ranked("2", albums)).toBe(3);
+      expect(await ranked("0", async () => null)).toBe(3);
+      expect(await ranked("0", async () => { throw new Error("offline"); })).toBe(3);
+    } finally {
+      cfg.limits.rankSuggestions = false;
     }
   });
 });

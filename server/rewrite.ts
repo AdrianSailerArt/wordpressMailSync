@@ -5,8 +5,9 @@ import { existsSync, readFileSync } from "node:fs";
 import sanitizeHtml from "sanitize-html";
 import { z } from "zod";
 import type { Config } from "./config.ts";
-import type { LlmEvents, LlmStage, LlmStats, LlmTrace } from "./llm-events.ts";
-import { youtubeId, type PressMail } from "./mail.ts";
+import type { LlmEvent, LlmEvents, LlmStage, LlmStats, LlmTrace } from "./llm-events.ts";
+import type { LlmTask } from "./llm-task.ts";
+import { mailText, youtubeId, type PressMail } from "./mail.ts";
 
 const ALLOWED_TAGS = ["h2", "h3", "p", "ul", "ol", "li", "strong", "em", "a", "br",
   "table", "thead", "tbody", "tr", "th", "td", "blockquote"];
@@ -86,12 +87,12 @@ dürfen als kurzes Zitat übernommen werden, klar gekennzeichnet.
 Links. Erfinde nichts dazu – auch keine Vermutungen über Setlist, Stimmung oder \
 Nachfrage; was nicht in der Mail steht, lässt du weg. Relative Zeitangaben („ab Freitag“, \
 „nächste Woche“) übernimmst du wörtlich und rechnest sie nie in ein Datum um.
-- title: Beitragstitel im Stil der Redaktion (siehe Regelwerk), max. 90 Zeichen. Beginnt mit \
+- title: Beitragstitel im Stil der Redaktion (siehe Regelwerk), max. 60 Zeichen. Beginnt mit \
 Band- oder Festivalnamen, ohne Präfix wie „Ankündigung |“.
 - seo_title: eigener Titel für Suchmaschinen, max. 60 Zeichen, ohne Seitennamen.
-- SEO: Fokus-Keyword (meist „Künstler + Tour/Album + Jahr“) im seo_title, im ersten Absatz \
+- SEO: Fokus-Keyword (wonach Leser suchen: Künstler + Tourname, Songtitel, Stadt oder „Tour + Jahr“) im seo_title, im ersten Absatz \
 und in einer Zwischenüberschrift. Meta-Description 120–155 \
-Zeichen (zähle nach – lieber kürzer als länger) mit Handlungsaufforderung, sprechender Slug (Kleinbuchstaben, Bindestriche, \
+Zeichen (zähle nach – lieber kürzer als länger) mit den konkretesten Fakten der Mail, sprechender Slug (Kleinbuchstaben, Bindestriche, \
 keine Umlaute).
 - Aufbau content_html: Einleitender Absatz (Wer, Was, Wann), dann 2–4 Abschnitte mit \
 <h2>, Tourdaten als <ul> mit „Datum – Stadt – Venue“ und ein Abschnitt zu Tickets – beides \
@@ -150,12 +151,16 @@ export const ArticleSchema = z.object({
   music: z.boolean().default(true),
   // warum kein Musikbezug – aus der Vorprüfung
   music_note: z.string().default(""),
+  // eigene Beiträge, die unter „Mehr zum Thema“ verlinkt werden – im Dashboard gewählt
+  internal_links: z.array(z.object({ url: z.string(), title: z.string() })).optional(),
+  // Texte für Social Media zum Kopieren – gehen nicht nach WordPress
+  social: z.object({ instagram: z.string(), facebook: z.string() }).optional(),
 });
 
 export type Article = z.infer<typeof ArticleSchema>;
 
 const FIELDS = (Object.keys(ArticleSchema.shape) as (keyof Article)[])
-  .filter((k) => !["wp_categories", "featured_image", "inline_images", "inline_positions", "generated_by", "videos", "music", "music_note"].includes(k));
+  .filter((k) => !["wp_categories", "featured_image", "inline_images", "inline_positions", "generated_by", "videos", "music", "music_note", "internal_links", "social"].includes(k));
 const JSON_SCHEMA = {
   type: "object",
   properties: Object.fromEntries(
@@ -201,7 +206,7 @@ export function degender(text: string): string {
 const degenderHtml = (html: string) => html.split(/(<[^>]+>)/).map((part) => (part.startsWith("<") ? part : degender(part))).join("");
 
 /** Markdown-Reste entfernen, die lokale Modelle gern in Textfelder schreiben. */
-const plain = (s: string) => germanQuotes(degender(s)).replace(/\*\*(.+?)\*\*/g, "$1").replace(/(^|\s)\*(\S.*?)\*(?=[\s.,;:!?)]|$)/g, "$1$2").replace(/\s+/g, " ").trim();
+export const plain = (s: string) => germanQuotes(degender(s)).replace(/\*\*(.+?)\*\*/g, "$1").replace(/(^|\s)\*(\S.*?)\*(?=[\s.,;:!?)]|$)/g, "$1$2").replace(/\s+/g, " ").trim();
 
 /** Ziele, die nie in einen Artikel gehören: Download-Dienste, Presseordner, private Hörproben, Dateien. */
 const BLOCKED_HOST = /(^|\.)(wetransfer\.com|we\.tl|dropbox\.com|db\.tt|drive\.google\.com|docs\.google\.com|box\.com|mega\.nz|1drv\.ms|onedrive\.live\.com|sharepoint\.com|icloud\.com|sendspace\.com|filemail\.com|transfernow\.net|fromsmash\.com|swisstransfer\.com|haulix\.com|promoreel\.com|label-worx\.com|music-promo\.\w+|promojukebox\.\w+|presskit\.to|musicpromo\.\w+)$/i;
@@ -269,13 +274,13 @@ export function stripBlockedUrls(text: string): string {
 const normalizeUrl = (url: string) => url.replace(/&amp;/g, "&").replace(/^https?:\/\/(www\.)?/i, "").replace(/[/#?]+$/, "").toLowerCase();
 
 /** Nur Links behalten, die so in der Mail stehen – erfundene Ziele verlieren ihren Link, der Text bleibt. */
-export function keepMailLinks(html: string, mail: Pick<PressMail, "body" | "html">): string {
-  const source = `${mail.body}\n${mail.html ?? ""}`.replace(/&amp;/g, "&");
+export const keepMailLinks = (html: string, mail: Pick<PressMail, "body" | "html" | "attachments">): string => {
+  const source = `${mailText(mail)}\n${mail.html ?? ""}`.replace(/&amp;/g, "&");
   const known = new Set([...source.matchAll(/https?:\/\/[^\s<>"'\])]+/gi)].map(([u]) => normalizeUrl(u)));
   const linked = html.replace(/<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (m, href: string, text: string) =>
     href.startsWith("mailto:") || known.has(normalizeUrl(href)) ? m : text);
   return dropInventedDomains(linked, source.toLowerCase());
-}
+};
 
 /** Webadresse im Text, z. B. „iuma.de“, „www.mine.de/tour“ */
 const BARE_DOMAIN = /(?<![@\w.-])(?:https?:\/\/)?((?:[a-z0-9-]+\.)+(?:de|com|ch|at|net|org|shop|eu|info|io|fm|tv|band|music|live))(?![\w-])(?:\/[^\s<]*)?/gi;
@@ -324,18 +329,32 @@ export function tidyContent(html: string): string {
     .replace(/(^|[^\d.])(\d)\.(\d{2})\.(\d{2,4})(?!\d)/g, "$10$2.$3.$4"); // 1.04.2027 → 01.04.2027
 }
 
+/** Redaktionsregeln anwenden und HTML auf die erlaubten Tags beschränken */
+export const cleanHtml = (html: string): string => sanitizeHtml(tidyContent(html), {
+  allowedTags: ALLOWED_TAGS,
+  allowedAttributes: { a: ["href", "rel"] }, // rel wird unten immer überschrieben
+  allowedSchemes: ["http", "https", "mailto"],
+  transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener nofollow" }) },
+});
+
+/** Beitrags-HTML als Text, jeder Block in einer eigenen Zeile */
+export const htmlToText = (html: string): string =>
+  html.replace(/<!--[\s\S]*?-->/g, "").replace(/<br\s*\/?>|<\/(?:p|h[1-6]|li|tr|blockquote|figcaption|ul|ol|table)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+
 /** Ausgabe absichern: HTML whitelisten, Längen und Kategorie korrigieren. */
-export function cleanArticle(article: Article, categories: string[]): Article {
+/** Beschreibung für Suchmaschinen: höchstens 160 Zeichen, am Wortende gekürzt */
+export const cleanMeta = (text: string): string => {
+  const meta = plain(text);
+  return meta.length > 160 ? `${meta.slice(0, 157).replace(/\s+\S*$/, "")}…` : meta;
+};
+
+export const cleanArticle = (article: Article, categories: string[]): Article => {
   if (!article.relevant) return article;
-  const content = sanitizeHtml(tidyContent(article.content_html), {
-    allowedTags: ALLOWED_TAGS,
-    allowedAttributes: { a: ["href", "rel"] }, // rel wird unten immer überschrieben
-    allowedSchemes: ["http", "https", "mailto"],
-    transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener nofollow" }) },
-  });
+  const content = cleanHtml(article.content_html);
   const category = categories.find((c) => c.toLowerCase() === article.category.trim().toLowerCase()) ?? categories[0] ?? "News";
-  let meta = plain(article.meta_description);
-  if (meta.length > 160) meta = meta.slice(0, 157).replace(/\s+\S*$/, "") + "…";
   return {
     ...article,
     content_html: content,
@@ -344,11 +363,11 @@ export function cleanArticle(article: Article, categories: string[]): Article {
     seo_title: plain(article.seo_title || article.title).slice(0, 70),
     excerpt: plain(article.excerpt),
     focus_keyword: plain(article.focus_keyword),
-    meta_description: meta,
+    meta_description: cleanMeta(article.meta_description),
     category,
     tags: article.tags.map((t) => degender(t).trim()).filter(Boolean).slice(0, 8),
   };
-}
+};
 
 interface Generated {
   raw: string | null;
@@ -736,6 +755,8 @@ export interface RewriterOptions {
   styleGuide?: () => string;
 }
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export class Rewriter {
   /** Schreib-Anweisung je Meldungsart (Regelwerk mit passendem Aufbau-Abschnitt) */
   private systems = new Map<Meldungsart | "", string>();
@@ -778,16 +799,17 @@ export class Rewriter {
 
   /**
    * JSON vom Modell holen; lokale Modelle liefern gelegentlich Unbrauchbares oder laufen sich fest –
-   * dann einmal neu versuchen.
+   * dann einmal neu versuchen. uid null: Auftrag ohne Live-Ausgabe und Protokoll.
    */
   private async ask<T>(
-    uid: number, stage: LlmStage, llm: Config["llm"], model: string, system: string, user: string, schema: object, parse: (raw: unknown) => T,
+    uid: number | null, stage: LlmStage, llm: Config["llm"], model: string, system: string, user: string, schema: object, parse: (raw: unknown) => T,
     abort: AbortSignal,
   ): Promise<T | null> {
-    const events = this.opts.events;
+    const events = uid === null ? undefined : this.opts.events;
+    const emit = (e: DistributiveOmit<LlmEvent, "uid">) => events?.emit({ ...e, uid: uid! } as LlmEvent);
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
-      events?.emit({ type: "start", uid, stage, model, system, user, at: new Date().toISOString() });
+      emit({ type: "start", stage, model, system, user, at: new Date().toISOString() });
       const started = Date.now();
       let streamed = "";
       let checked = 0;
@@ -798,26 +820,39 @@ export class Rewriter {
           ? await generateClaude(llm, system, user, schema, signal)
           : await generateLocal(llm, model, system, user, schema, (text) => {
               streamed += text;
-              events?.emit({ type: "token", uid, stage, text });
+              emit({ type: "token", stage, text });
               // alle ~200 Zeichen prüfen, ob die Ausgabe nur noch Leerlauf ist
               if (streamed.length - checked >= 200) {
                 checked = streamed.length;
                 if (isLooping(streamed)) stuck.abort();
               }
             }, undefined, signal);
-        events?.emit({ type: "end", uid, stage, raw: raw ?? "(abgelehnt)", stats });
+        emit({ type: "end", stage, raw: raw ?? "(abgelehnt)", stats });
         return raw === null ? null : parse(JSON.parse(raw));
       } catch (err) {
         if (abort.aborted) {
-          events?.emit({ type: "end", uid, stage, raw: streamed, stats: { ms: Date.now() - started }, error: "abgebrochen" });
+          emit({ type: "end", stage, raw: streamed, stats: { ms: Date.now() - started }, error: "abgebrochen" });
           throw new CancelledError();
         }
         lastError = stuck.signal.aborted ? new Error("Das Modell ist ins Leere gelaufen (Wiederholung/Leerzeichen)") : err;
-        events?.emit({ type: "end", uid, stage, raw: streamed, stats: { ms: Date.now() - started }, error: String(lastError) });
+        emit({ type: "end", stage, raw: streamed, stats: { ms: Date.now() - started }, error: String(lastError) });
         if (!(stuck.signal.aborted || err instanceof SyntaxError || err instanceof z.ZodError)) throw err;
       }
     }
     throw new Error(`Ungültige Antwort vom Sprachmodell: ${lastError}`);
+  }
+
+  /** Einzelner Auftrag (Social-Texte, Aktualisierung) mit dem gewählten Modell; abbrechbar wie das Schreiben */
+  async compose<T>(task: LlmTask<T>): Promise<T> {
+    const run = new AbortController();
+    this.running = run;
+    try {
+      const result = await this.ask(null, "write", { ...this.cfg }, this.model, task.system, task.user, task.schema, task.parse, run.signal);
+      if (result === null) throw new Error("Das Modell hat die Anfrage abgelehnt");
+      return result;
+    } finally {
+      if (this.running === run) this.running = undefined;
+    }
   }
 
   async rewrite(mail: PressMail): Promise<Article> {
@@ -828,7 +863,7 @@ export class Rewriter {
     this.running = run;
     const user =
       `Betreff: ${mail.subject}\nVon: ${mail.sender}\nDatum: ${mail.date}\n` +
-      `Anhänge mit Bildern: ${mail.images.length}\n\n<email>\n${stripBlockedUrls(mail.body)}\n</email>`;
+      `Anhänge mit Bildern: ${mail.images.length}\n\n<email>\n${stripBlockedUrls(mailText(mail))}\n</email>`;
     let result: Article = ArticleSchema.parse({ relevant: false, reason: "Abgebrochen", generated_by: model });
     try {
       // Stufe 1: Ist das überhaupt Musik? (Anfang der Mail reicht und ist schnell)

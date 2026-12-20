@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import webpush, { type PushSubscription } from "web-push";
 import type { Store } from "./db.ts";
+import { sendToApp } from "./mac-bridge.ts";
 
 export class Push {
   readonly publicKey: string;
@@ -32,8 +33,9 @@ export class Push {
     this.store.removeSubscription(endpoint);
   }
 
-  /** An alle registrierten Browser senden; abgelaufene Abos werden entfernt. */
+  /** An die macOS-App und alle registrierten Browser senden; abgelaufene Abos werden entfernt. */
   async notify(n: { title: string; body: string; url: string; tag: string }): Promise<void> {
+    sendToApp({ type: "notify", ...n });
     const payload = JSON.stringify(n);
     await Promise.all(this.store.subscriptions<PushSubscription>().map(async (sub) => {
       try {

@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, toRaw, watch } from "vue";
-import { api, type Article, type MailImages, type OriginalMail, type WpCategories, type WpCategory } from "../api";
+import { api, type Article, type MailImages, type OriginalMail, type WpCategories, type WpCategory, type WpPost } from "../api";
 import Icon from "./Icon.vue";
 import ImageTile from "./ImageTile.vue";
 import InlineImageList from "./InlineImageList.vue";
 import { insertAtParagraphs, paragraphSnippets } from "../../../shared/paragraphs";
+import { relatedHtml } from "../../../shared/related";
 import { cachedMedia } from "../media-cache";
 import MailCompare from "./MailCompare.vue";
 import MailView from "./MailView.vue";
 import MediaLibrary from "./MediaLibrary.vue";
+import RelatedPosts from "./article/RelatedPosts.vue";
+import SocialTexts from "./article/SocialTexts.vue";
 import TraceView from "./TraceView.vue";
 
 const props = defineProps<{
@@ -19,7 +22,7 @@ const props = defineProps<{
   categories: string[];
   busy: string;
 }>();
-const emit = defineEmits<{ save: [Article]; publish: []; images: [MailImages] }>();
+const emit = defineEmits<{ save: [Article]; publish: []; images: [MailImages]; social: []; updatePost: [WpPost] }>();
 
 type View = "preview" | "original" | "compare" | "trace" | "html";
 const views: { id: View; label: string }[] = [
@@ -180,7 +183,7 @@ const previewHtml = computed(() => insertAtParagraphs(draft.value.content_html, 
   .map((id) => ({
     after: positions.value[id] ?? 1,
     html: `<figure><img src="${escapeAttr(imageSrc(id, true))}" alt="${escapeAttr(imageLabel(id))}" /></figure>`,
-  }))));
+  }))) + relatedHtml(draft.value.internal_links ?? []));
 
 /** Gewählte Videos: ohne eigene Auswahl automatisch das erste Video der Mail */
 const selectedVideos = computed(() => draft.value.videos ?? props.images?.videos.slice(0, 1).map((v) => v.id) ?? []);
@@ -400,6 +403,32 @@ const hint = (ok: boolean) => (ok ? "text-zinc-400 tabular-nums" : "text-amber-6
       </ul>
     </section>
 
+    <RelatedPosts
+      :uid="uid"
+      :saved-key="mediaKey"
+      :links="draft.internal_links ?? []"
+      :dirty="dirty"
+      :busy="!!busy"
+      @change="(links) => (draft.internal_links = links)"
+      @update="(post) => emit('updatePost', post)"
+    />
+
+    <!-- Social Media: nur Texte zum Kopieren -->
+    <section aria-labelledby="social-heading">
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <Icon name="send" class="text-fg-muted" />
+        <h3 id="social-heading" class="text-sm font-semibold">Social Media</h3>
+        <span class="text-xs text-fg-muted">Texte zum Kopieren, gepostet wird nichts</span>
+        <button v-if="busy === 'social'" type="button" class="btn btn-sm btn-danger ml-auto" @click="api.cancelLlm()"><Icon name="stop" :size="13" />Abbrechen</button>
+        <button v-else type="button" class="btn btn-sm ml-auto" :disabled="dirty || !!busy" :title="dirty ? 'Erst den Entwurf speichern' : undefined" @click="emit('social')">
+          <Icon :name="draft.social ? 'refresh' : 'sparkles'" :size="13" />{{ draft.social ? "Neu schreiben" : "Texte schreiben" }}
+        </button>
+      </div>
+      <div v-if="busy === 'social'" class="grid gap-4 md:grid-cols-2" role="status" aria-label="Texte werden geschrieben"><div v-for="n in 2" :key="n" class="skeleton h-40" /></div>
+      <SocialTexts v-else-if="draft.social" :texts="draft.social" @change="(texts) => (draft.social = texts)" />
+      <p v-if="draft.social && busy !== 'social'" class="mt-2 text-xs text-fg-muted">Der Link zum Beitrag kommt nach dem Veröffentlichen automatisch an den Facebook-Text.</p>
+    </section>
+
     <!-- Ansicht -->
     <section class="overflow-hidden rounded-xl ring-1 ring-zinc-950/40 dark:ring-white/20">
       <div class="tabs bg-zinc-950/[0.02] dark:bg-white/[0.02]" role="tablist">
@@ -417,7 +446,7 @@ const hint = (ok: boolean) => (ok ? "text-zinc-400 tabular-nums" : "text-amber-6
         <template v-else-if="view === 'original' || view === 'compare'">
           <div v-if="!original" class="space-y-3"><div v-for="n in 4" :key="n" class="skeleton h-3" /></div>
           <MailView v-else-if="view === 'original'" :uid="uid" :original="original" :article="draft" />
-          <MailCompare v-else :original="original.body" :html="draft.content_html" :title="draft.title" />
+          <MailCompare v-else :original="original.fullText" :html="draft.content_html" :title="draft.title" />
         </template>
 
         <TraceView v-else-if="view === 'trace'" :uid="uid" />

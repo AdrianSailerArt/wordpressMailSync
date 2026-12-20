@@ -407,3 +407,12 @@ test("Regelwerk-Vorlage: Musik-News-Abschnitt gilt für jede Meldungsart, Soundt
   for (const art of ["tour", "album", "sonstiges"] as const) expect(styleGuideFor(vorlage, art)).toContain("## Was eine Musik-News ist");
   expect(vorlage).toContain("der Soundtrack zu einem Film oder einer Serie dagegen schon");
 });
+
+test("Regelwerk-Vorlage: eigene Titelbeispiele halten die 60 Zeichen ein, Leserfragen gelten für jede Art", () => {
+  const vorlage = readFileSync("stil/regelwerk.md", "utf8");
+  const titel = vorlage.slice(vorlage.indexOf("## Titel"), vorlage.indexOf("## Was Leser suchen"));
+  const beispiele = [...titel.matchAll(/`([^`]+)`/g)].map(([, t]) => t!.replace(/\s+/g, " "));
+  expect(beispiele.length).toBeGreaterThan(5);
+  for (const t of beispiele) expect(t.length).toBeLessThanOrEqual(60);
+  for (const art of ["tour", "album", "festival", "konzert", "sonstiges"] as const) expect(styleGuideFor(vorlage, art)).toContain("## Was Leser suchen");
+});

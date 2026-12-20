@@ -53,6 +53,7 @@ const f = {
   ],
   publish: [
     { path: "limits.suggestSchedule", label: "Vorschläge mit Benachrichtigung um", type: "cron", hint: CRON_HINT },
+    { path: "limits.rankSuggestions", label: "Vorschläge nach Erfolg sortieren", type: "toggle", wide: true, hint: "Themen und Schlagwörter, die laut Statistik gut laufen, kommen zuerst. Jeder dritte Vorschlag geht weiter nach Eingang." },
     { path: "limits.perRun", label: "Entwürfe pro Testlauf", type: "number", min: 1, max: 20 },
     { path: "limits.timezone", label: "Zeitzone", type: "text", placeholder: "Europe/Berlin" },
   ],
@@ -60,6 +61,10 @@ const f = {
     { path: "kalender.auto", label: "Täglich automatisch abrufen und übertragen", type: "toggle", wide: true, hint: "Der Mac muss dafür an sein." },
     { path: "kalender.schedule", label: "Abrufen um", type: "cron", hint: "z. B. „30 6 * * *“ = täglich 6:30 Uhr" },
     { path: "kalender.status", label: "Neue Termine", type: "select", options: [["publish", "sofort sichtbar"], ["draft", "erst als Entwurf"]] },
+  ],
+  statistics: [
+    { path: "statistics.weekly", label: "Wochenbericht", type: "toggle", wide: true, hint: "Montags ab 8 Uhr: Besuche, Google-Klicks und der beste Beitrag. War der Mac aus, kommt er später." },
+    { path: "statistics.warnings", label: "Warnungen", type: "toggle", wide: true, hint: "Täglich ab 9 Uhr, wenn sich die Bots verdoppeln oder die Google-Klicks einbrechen." },
   ],
   llm: [
     { path: "llm.ollamaUrl", label: "Ollama", type: "text", placeholder: "http://127.0.0.1:11434" },
@@ -79,6 +84,21 @@ const f = {
     { path: "server.port", label: "Port", type: "number", min: 1, max: 65535 },
   ],
 } satisfies Record<string, Field[]>;
+
+/** Wochenbericht auf Knopfdruck */
+const reporting = ref(false);
+const report = ref<{ ok: boolean; text: string } | null>(null);
+const sendReport = async () => {
+  reporting.value = true;
+  report.value = null;
+  try {
+    report.value = { ok: true, text: (await api.sendReport()).body };
+  } catch (e) {
+    report.value = { ok: false, text: (e as Error).message };
+  } finally {
+    reporting.value = false;
+  }
+};
 
 const exposed = computed(() => setup.value && !["127.0.0.1", "localhost", "::1"].includes(setup.value.server.host) && !setup.value.server.hasPassword);
 </script>
@@ -154,6 +174,15 @@ const exposed = computed(() => setup.value && !["127.0.0.1", "localhost", "::1"]
       </SettingsSection>
 
       <SettingsSection v-if="setup.kalender" title="Konzertkalender" icon="calendar" :setup="setup" :fields="f.kalender" @saved="onSaved" />
+
+      <SettingsSection title="Statistik" icon="chart" :setup="setup" :fields="f.statistics" @saved="onSaved">
+        <template #actions>
+          <button type="button" class="btn btn-sm" :disabled="reporting" @click="sendReport"><Icon name="bell" :size="12" />{{ reporting ? "Lädt …" : "Bericht jetzt senden" }}</button>
+        </template>
+        <p v-if="report" class="alert text-xs sm:col-span-2" :class="report.ok ? 'alert-ok' : 'alert-error'" role="status">
+          <Icon :name="report.ok ? 'check' : 'alert'" :size="14" class="mt-0.5" />{{ report.text }}
+        </p>
+      </SettingsSection>
     </div>
 
     <div class="xl:col-span-2"><RegelwerkEditor /></div>

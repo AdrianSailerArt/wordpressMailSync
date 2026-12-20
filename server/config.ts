@@ -115,6 +115,8 @@ export function loadConfig() {
       timezone: env("TIMEZONE", "Europe/Berlin"),
       // 10 automatische Vorschläge pro Tag, grob alle 1,5 Stunden
       suggestSchedule: env("SUGGEST_SCHEDULE", "0 8,9,11,12,14,15,17,18,20,21 * * *"),
+      // Themen, die laut Statistik gut laufen, zuerst vorschlagen
+      rankSuggestions: bool("RANK_SUGGESTIONS", true),
     },
     llm: llmConfig(provider),
     server: {

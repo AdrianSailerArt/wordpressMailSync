@@ -1,6 +1,6 @@
 /** Prüfhilfe im Browser: Links und Text aus dem Beitrags-HTML (braucht DOMParser). */
 
-export { compareDates, findDates, type DateCheck, type FoundDate } from "./dates";
+export { compareDates, findDates, type DateCheck, type FoundDate } from "../../shared/dates";
 
 const normalizeUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, "").replace(/[/#?]+$/, "").toLowerCase();
 

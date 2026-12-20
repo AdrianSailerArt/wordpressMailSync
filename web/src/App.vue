@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, formatDate, type RunResult, type Status } from "./api";
 import type { IconName } from "./icons";
 import { connectLive, live, stageLabel } from "./llm";
-import { disablePush, enablePush, onOpenRequest, pushState, type PushState } from "./push";
+import { disablePush, enablePush, isMacApp, onOpenRequest, pushState, type PushState } from "./push";
 import Icon from "./components/Icon.vue";
 import InboxView from "./components/InboxView.vue";
 import KalenderView from "./components/KalenderView.vue";
@@ -12,10 +12,14 @@ import PageHeader from "./components/PageHeader.vue";
 import SettingsView from "./components/SettingsView.vue";
 import SetupWizard from "./components/SetupWizard.vue";
 
-type Tab = "postfach" | "kalender" | "verlauf" | "einstellungen";
+// Diagramme und Weltkarte sind groß – erst laden, wenn der Bereich geöffnet wird
+const StatisticsView = defineAsyncComponent(() => import("./components/StatisticsView.vue"));
+
+type Tab = "postfach" | "kalender" | "statistics" | "verlauf" | "einstellungen";
 const tabs: { id: Tab; label: string; icon: IconName; hint: string }[] = [
   { id: "postfach", label: "Postfach", icon: "inbox", hint: "Pressemitteilungen → Beiträge" },
   { id: "kalender", label: "Konzertkalender", icon: "calendar", hint: "Termine aus der Region" },
+  { id: "statistics", label: "Statistik", icon: "chart", hint: "Besucher, Herkunft, Beiträge" },
   { id: "verlauf", label: "Verlauf", icon: "history", hint: "Was zuletzt passiert ist" },
   { id: "einstellungen", label: "Einstellungen", icon: "settings", hint: "Modell und Konfiguration" },
 ];
@@ -97,13 +101,19 @@ async function suggestNow() {
   }
 }
 
-function openFromUrl(url: string) {
-  const uid = Number(new URL(url, location.origin).searchParams.get("mail"));
-  if (!uid) return;
+const openFromUrl = (url: string) => {
+  const { searchParams, hash } = new URL(url, location.origin);
+  const uid = Number(searchParams.get("mail"));
+  if (!uid) {
+    // Mitteilung zu einem Bereich, z. B. /#kalender
+    const target = tabs.find((t) => `#${t.id}` === hash);
+    if (target) tab.value = target.id;
+    return;
+  }
   openUid.value = uid;
   tab.value = "postfach";
   refreshKey.value++;
-}
+};
 
 async function loadStatus() {
   try {
@@ -219,7 +229,7 @@ onUnmounted(() => {
         <button
           class="-mx-1 flex w-[calc(100%+0.5rem)] cursor-pointer items-center gap-2 border border-transparent px-1 py-1.5 text-left transition hover:border-zinc-950 disabled:opacity-50 dark:hover:border-white/50"
           :disabled="push === 'unsupported'"
-          :title="{ on: 'Benachrichtigungen an – klicken zum Abschalten', off: 'Benachrichtigungen einschalten', denied: 'Der Browser blockiert Benachrichtigungen für diese Seite – klicken für die Anleitung', unsupported: 'Dieser Browser unterstützt keine Push-Benachrichtigungen' }[push]"
+          :title="{ on: 'Benachrichtigungen an – klicken zum Abschalten', off: 'Benachrichtigungen einschalten', denied: 'Benachrichtigungen sind blockiert – klicken für die Anleitung', unsupported: 'Dieser Browser unterstützt keine Push-Benachrichtigungen' }[push]"
           @click="togglePush"
         >
           <Icon :name="push === 'on' ? 'bell' : 'bell-off'" :class="push === 'on' ? 'text-brand-600 dark:text-brand-400' : 'text-zinc-400'" />
@@ -254,7 +264,11 @@ onUnmounted(() => {
 
         <div v-if="pushHelp" class="alert alert-warn mb-6">
           <Icon name="bell-off" class="mt-0.5" />
-          <div class="min-w-0 flex-1 space-y-2">
+          <div v-if="isMacApp" class="min-w-0 flex-1 space-y-2">
+            <p class="font-semibold">macOS blockiert Mitteilungen von Bühnenpost</p>
+            <p><b>Systemeinstellungen → Mitteilungen → Bühnenpost</b> öffnen, Mitteilungen erlauben und hierher zurückkommen.</p>
+          </div>
+          <div v-else class="min-w-0 flex-1 space-y-2">
             <p class="font-semibold">Der Browser blockiert Benachrichtigungen für {{ host }}</p>
             <ol class="list-decimal space-y-1 pl-5">
               <li>Links in der Adresszeile auf das Symbol vor <code class="font-mono text-xs">{{ host }}</code> klicken → <b>Website-Einstellungen</b>.</li>
@@ -295,6 +309,8 @@ onUnmounted(() => {
 
         <KalenderView v-else-if="tab === 'kalender'" />
 
+        <StatisticsView v-else-if="tab === 'statistics'" />
+
         <template v-else-if="tab === 'verlauf'">
           <PageHeader title="Verlauf" description="Veröffentlichungen, Vorschläge, Abrufe und Fehler – die letzten 100 Ereignisse." />
           <LogList :key="'log' + refreshKey" />
@@ -305,7 +321,7 @@ onUnmounted(() => {
     </main>
 
     <!-- Navigation unten (Handy/Tablet) -->
-    <nav class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-zinc-950 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-white/30 dark:bg-paper-dark/95">
+    <nav class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-950 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-white/30 dark:bg-paper-dark/95">
       <button
         v-for="t in tabs"
         :key="t.id"
@@ -316,7 +332,7 @@ onUnmounted(() => {
       >
         <span v-if="tab === t.id" class="absolute inset-x-4 -top-px h-[3px] bg-brand-600 dark:bg-brand-400" />
         <Icon :name="t.icon" :size="20" />
-        {{ t.id === "kalender" ? "Kalender" : t.label }}
+        {{ t.id === "kalender" ? "Kalender" : t.id === "einstellungen" ? "Optionen" : t.label }}
       </button>
     </nav>
   </div>

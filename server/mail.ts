@@ -4,6 +4,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { convert } from "html-to-text";
 import type { MailAccount } from "./accounts.ts";
+import { readAttachment, type AttachmentText } from "./attachments.ts";
 import type { ImapAccount } from "./config.ts";
 
 export const DONE_FLAG = "$PressbotDone";
@@ -26,7 +27,9 @@ export interface ImageAttachment {
   cid?: string;
 }
 
-export interface PressMail {
+export type MailAttachment = { filename: string; contentType: string; size: number } & AttachmentText;
+
+export type PressMail = {
   uid: number;
   /** Message-ID-Header – bleibt auch beim Verschieben gleich und dient als Schlüssel in der Datenbank */
   messageId: string;
@@ -40,8 +43,8 @@ export interface PressMail {
   to?: string;
   /** Original-HTML der Mail, für die Anzeige im Dashboard */
   html?: string;
-  /** Alle Anhänge (nur Name, Typ, Größe) */
-  attachments?: { filename: string; contentType: string; size: number }[];
+  /** Alle Anhänge; bei PDF und Word mit gelesenem Text */
+  attachments?: MailAttachment[];
   /** Bild-Anhänge und eingebettete Bilder (ungefiltert – Logos sortiert images.ts aus) */
   images: ImageAttachment[];
   /** Im HTML verlinkte Bilder (<img src>, Links auf .jpg/.png/.webp) */
@@ -52,7 +55,20 @@ export interface PressMail {
   videoIds?: string[];
   /** Links, die nach Video aussehen, aber hinter einem Klick-Zähler stecken (CleverReach, Mailchimp …) */
   videoLinks?: string[];
-}
+};
+
+/** Text aller Anhänge zusammen höchstens so lang, damit der Mailtext nicht verdrängt wird */
+const MAX_ATTACHMENT_CHARS = 16_000;
+
+/** Text der gelesenen Anhänge, jeder mit seinem Namen als Überschrift; leer ohne */
+const attachmentText = (mail: Pick<PressMail, "attachments">): string =>
+  (mail.attachments ?? []).filter((a) => a.text).map((a) => `--- Anhang: ${a.filename.replace(/\s+/g, " ")} ---\n${a.text}`).join("\n\n").slice(0, MAX_ATTACHMENT_CHARS);
+
+/** Mailtext samt Anhängen – Quelle für Modell, Prüfliste und Sperrfrist */
+export const mailText = (mail: Pick<PressMail, "body" | "attachments">): string => {
+  const attached = attachmentText(mail);
+  return attached ? `${mail.body.slice(0, MAX_BODY_CHARS - attached.length)}\n\n${attached}`.trim() : mail.body;
+};
 
 /** YouTube-Video-ID aus allen üblichen Link-Formen; Kanäle, Playlists ohne Video usw. ergeben null. */
 export function youtubeId(url: string): string | null {
@@ -60,8 +76,8 @@ export function youtubeId(url: string): string | null {
   return m ? m[1]! : null;
 }
 
-export const looksRelevant = (mail: Pick<PressMail, "subject" | "body">) =>
-  KEYWORDS.test(mail.subject) || KEYWORDS.test(mail.body.slice(0, 3000));
+export const looksRelevant = (mail: Pick<PressMail, "subject" | "body" | "attachments">) =>
+  [mail.subject, mail.body.slice(0, 3000), attachmentText(mail).slice(0, 3000)].some((t) => KEYWORDS.test(t));
 
 export function htmlToText(html: string): string {
   return convert(html, {
@@ -116,12 +132,17 @@ export function extractImageLinks(html: string): Required<Pick<PressMail, "image
   return { imageUrls: [...urls].slice(0, 25), downloadLinks: downloadLinks.slice(0, 10), videoIds: [...videos].slice(0, 6), videoLinks: [...videoLinks].slice(0, 8) };
 }
 
-export async function parseMessage(uid: number, source: Buffer): Promise<PressMail> {
+export const parseMessage = async (uid: number, source: Buffer): Promise<PressMail> => {
   const parsed = await simpleParser(source);
   const body = parsed.html ? htmlToText(parsed.html) : (parsed.text ?? "");
   const images = parsed.attachments
     .filter((a) => IMAGE_TYPES.includes(a.contentType))
     .map((a) => ({ filename: a.filename ?? "bild.jpg", contentType: a.contentType, data: a.content, inline: !!a.related, cid: a.cid }));
+  const attachments: MailAttachment[] = [];
+  for (const a of parsed.attachments.filter((a) => !a.related)) {
+    const filename = a.filename ?? "anhang";
+    attachments.push({ filename, contentType: a.contentType, size: a.size, ...(await readAttachment(filename, a.contentType, a.content)) });
+  }
   const to = [parsed.to].flat().filter((a) => !!a).map((a) => a!.text).join(", ");
 
   return {
@@ -133,11 +154,11 @@ export async function parseMessage(uid: number, source: Buffer): Promise<PressMa
     body: body.trim().slice(0, MAX_BODY_CHARS),
     to,
     html: parsed.html || undefined,
-    attachments: parsed.attachments.filter((a) => !a.related).map((a) => ({ filename: a.filename ?? "anhang", contentType: a.contentType, size: a.size })),
+    attachments,
     images,
     ...(parsed.html ? extractImageLinks(parsed.html) : { videoIds: extractImageLinks(parsed.text ?? "").videoIds }),
   };
-}
+};
 
 /**
  * Mail-IDs über alle Postfächer: Postfach-Nummer × 2³² + IMAP-UID. Fürs erste Postfach ist das

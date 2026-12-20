@@ -6,7 +6,7 @@ import { applySetup, envDefaults, importEnv, loadSetup, mergeSetup, publicSetup,
 const config = (): Config => ({
   imap: { accounts: [], maxAgeDays: 7 },
   wp: { url: "https://env.example", user: "env", appPassword: "env-pw", status: "publish", categories: ["News"], categorySlugs: {}, seoPlugin: "none", featuredImage: true },
-  limits: { perRun: 1, timezone: "Europe/Berlin", suggestSchedule: "" },
+  limits: { perRun: 1, timezone: "Europe/Berlin", suggestSchedule: "", rankSuggestions: true },
   llm: { provider: "ollama", siteName: "Env-Blog", siteTone: "locker", claudeKey: false, openaiKey: "" } as Config["llm"],
   server: { host: "", port: 0, password: "", dbPath: ":memory:", dataDir: "data" },
 });
@@ -144,7 +144,7 @@ describe("Eingaben prüfen", () => {
   test("alte Einträge zum automatischen Veröffentlichen bleiben wirkungslos", () => {
     const cfg = config();
     applySetup(cfg, null, { limits: { autoPublish: true, schedule: "* * * * *", daily: 99 } } as never, envDefaults(cfg, ""));
-    expect(Object.keys(cfg.limits).sort()).toEqual(["perRun", "suggestSchedule", "timezone"]);
+    expect(Object.keys(cfg.limits).sort()).toEqual(["perRun", "rankSuggestions", "suggestSchedule", "timezone"]);
   });
 
   test("Limits und Kalender wirken an Ort und Stelle, ohne Geheimnisse nach außen", () => {
@@ -153,7 +153,7 @@ describe("Eingaben prüfen", () => {
     const limits = cfg.limits;
     applySetup(cfg, kal, mergeSetup({}, { limits: { perRun: 2, timezone: "Europe/Zurich" }, kalender: { auto: true, status: "draft" }, server: { password: "pw" }, mail: { maxAgeDays: 14 } }), envDefaults(cfg, ""));
     expect(limits).toBe(cfg.limits);
-    expect(cfg.limits).toEqual({ perRun: 2, timezone: "Europe/Zurich", suggestSchedule: "" });
+    expect(cfg.limits).toEqual({ perRun: 2, timezone: "Europe/Zurich", suggestSchedule: "", rankSuggestions: true });
     expect(kal).toMatchObject({ auto: true, postStatus: "draft", timezone: "Europe/Zurich" });
     expect(cfg.imap.maxAgeDays).toBe(14);
     expect(cfg.server.password).toBe("pw");

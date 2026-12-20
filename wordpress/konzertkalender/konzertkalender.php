@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Konzertkalender
  * Description: Konzerttermine aus der Region (Freiburg, Karlsruhe, Schweiz) – werden über die REST-API befüllt und per Shortcode [konzertkalender] als Liste und Karte angezeigt.
- * Version: 0.6.1
+ * Version: 0.7.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Text Domain: konzertkalender
@@ -16,6 +16,7 @@
  * oder das Widget „Konzertkalender“ für die Seitenleiste (Design → Widgets).
  * Karte (ohne API-Schlüssel, lädt erst nach Zustimmung): [konzertkalender karte="ja"] über der Liste,
  * karte="nur" ohne Liste. Einstellungen und Koordinaten: Konzerte → Karte.
+ * Unter der Liste stehen strukturierte Daten für Suchmaschinen, je Termin gibt es eine ICS-Datei (termine.php).
  *
  * Ein Termin: uid, date (YYYY-MM-DD), time (HH:MM, optional), artists [ … ], title, venue, city,
  * country (DE/CH/FR …), info (Freitext: Preis, Einlass, Support …), url, status (ausverkauft/verschoben/abgesagt),
@@ -24,7 +25,7 @@
 
 if (!defined('ABSPATH')) exit;
 
-const KK_VERSION = '0.6.1';
+const KK_VERSION = '0.7.0';
 const KK_FILE = __FILE__;
 const KK_POST_TYPE = 'kk_event';
 const KK_FIELDS = ['uid', 'source', 'date', 'time', 'artists', 'venue', 'city', 'country', 'info', 'url', 'status'];
@@ -478,18 +479,20 @@ function kk_shortcode($atts) {
         $place = implode(', ', array_filter([$e['venue'], $e['city']]));
         if ($e['country'] && $e['country'] !== 'DE') $place .= ' (' . $e['country'] . ')';
         // eine Zeile je Termin: Uhrzeit | Künstler · Ort (+ Infos einzeilig) | Link
-        echo '<li class="kk-event">';
+        printf('<li class="kk-event" id="kk-%d">', $e['id']);
         printf('<span class="kk-time">%s</span>', esc_html($e['time']));
         echo '<span class="kk-main">';
         printf('<strong class="kk-artists">%s</strong>', esc_html(implode(', ', $artists)));
         if ($e['status'] !== '') printf(' <span class="kk-status">%s</span>', esc_html($e['status']));
         if ($place !== '') printf('<span class="kk-place">%s</span>', esc_html($place));
         if ($e['info'] !== '') printf('<span class="kk-info" title="%1$s">%1$s</span>', esc_attr(preg_replace('/\s+/', ' ', $e['info'])));
-        echo '</span>';
+        echo '</span><span class="kk-links">';
+        printf('<a class="kk-ics" href="%s" rel="nofollow" title="In Kalender speichern" aria-label="%s"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 13v6M9 16h6"/></svg></a>', esc_url(kk_ics_url($e['id'])), esc_attr('In Kalender speichern: ' . implode(', ', $artists)));
         if ($e['url'] !== '') printf('<a class="kk-link" href="%s" target="_blank" rel="noopener nofollow" title="Infos &amp; Tickets beim Veranstalter" aria-label="Infos &amp; Tickets beim Veranstalter"><span class="kk-link-t">Tickets&nbsp;</span>&#8599;</a>', esc_url($e['url']));
-        echo '</li>';
+        echo '</span></li>';
     }
     echo '</ul>';
+    echo kk_render_schema($events);
     echo kk_hinweis($atts['hinweis']);
     echo '</div>';
     return ob_get_clean();
@@ -509,6 +512,8 @@ add_action('wp_head', function () {
 .konzertkalender .kk-info{display:block;font-size:.8em;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .konzertkalender .kk-status{font-size:.68em;padding:.05em .4em;border:1px solid currentColor;border-radius:3px;text-transform:uppercase;vertical-align:.1em}
 .konzertkalender .kk-link{font-size:.8em;white-space:nowrap}
+.konzertkalender .kk-links{display:flex;align-items:center;gap:.5em}
+.konzertkalender .kk-ics{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;color:inherit}
 .konzertkalender .kk-months{display:flex;align-items:baseline;justify-content:space-between;gap:1em;margin:0 0 .4em;padding:.35em 0;border-bottom:2px solid rgba(127,127,127,.3)}
 .konzertkalender .kk-months strong{font-size:1.05em}
 .konzertkalender .kk-months small{font-weight:400;font-size:.75em;opacity:.65;margin-left:.3em}
@@ -660,3 +665,4 @@ add_action('pre_get_posts', function ($q) {
 });
 
 require_once __DIR__ . '/karte.php';
+require_once __DIR__ . '/termine.php';

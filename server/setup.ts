@@ -53,9 +53,11 @@ export const SetupInput = z.object({
   }).optional(),
   mail: z.object({ maxAgeDays: int(1, 90) }).optional(),
   // kein automatisches Veröffentlichen – nur Vorschläge; freigeben muss immer der Benutzer
-  limits: z.object({ perRun: int(1, 20), timezone, suggestSchedule: cron }).optional(),
+  limits: z.object({ perRun: int(1, 20), timezone, suggestSchedule: cron, rankSuggestions: z.boolean().optional() }).optional(),
   llm: z.object({ ollamaUrl: url, mlxUrl: url, opencodeUrl: url, openaiUrl: url, claudeModel: z.string().trim().optional() }).optional(),
   kalender: z.object({ status: z.enum(["publish", "draft"]).optional(), auto: z.boolean().optional(), schedule: cron }).optional(),
+  /** Mitteilungen aus der Statistik */
+  statistics: z.object({ weekly: z.boolean().optional(), warnings: z.boolean().optional() }).optional(),
   server: z.object({ host: z.string().trim().optional(), port: int(1, 65535), password: secret }).optional(),
   keys: z.object({ anthropic: secret, openai: secret, ticketmaster: secret }).optional(),
   done: z.boolean().optional(),
@@ -88,6 +90,7 @@ export function mergeSetup(old: Stored, input: SetupInput): Stored {
     limits: { ...old.limits, ...p.limits },
     llm,
     kalender: { ...old.kalender, ...p.kalender },
+    statistics: { ...old.statistics, ...p.statistics },
     server: { ...old.server, ...p.server, password: keep(p.server?.password, old.server?.password) },
     keys: {
       anthropic: keep(p.keys?.anthropic, old.keys?.anthropic),
@@ -195,6 +198,9 @@ export function envDefaults(cfg: Config, kalender: { postStatus: "publish" | "dr
 export const categoriesString = (wp: Pick<Config["wp"], "categories" | "categorySlugs">) =>
   wp.categories.map((c) => (wp.categorySlugs[c] ? `${c}=${wp.categorySlugs[c]}` : c)).join(",");
 
+/** Wochenbericht und Warnungen sind an, solange sie niemand abschaltet */
+export const statisticsSettings = (data: Stored) => ({ weekly: data.statistics?.weekly ?? true, warnings: data.statistics?.warnings ?? true });
+
 export type KalenderSettings = { ticketmasterKey: string; postStatus: "publish" | "draft"; auto: boolean; schedule: string; timezone: string };
 
 /**
@@ -223,6 +229,7 @@ export function applySetup(cfg: Config, kalender: KalenderSettings | null, data:
   cfg.limits.perRun = data.limits?.perRun ?? d.limits.perRun;
   cfg.limits.timezone = data.limits?.timezone || d.limits.timezone;
   cfg.limits.suggestSchedule = data.limits?.suggestSchedule || d.limits.suggestSchedule;
+  cfg.limits.rankSuggestions = data.limits?.rankSuggestions ?? d.limits.rankSuggestions;
   for (const k of ["ollamaUrl", "mlxUrl", "opencodeUrl", "openaiUrl", "claudeModel"] as const) cfg.llm[k] = data.llm?.[k] || d.llm[k];
 
   // Startparameter aus der Umgebung gehen vor (zweiter Server zum Entwickeln)
@@ -261,6 +268,7 @@ export function publicSetup(cfg: Config, kalender: KalenderSettings | null, data
     limits: { ...cfg.limits },
     llm: { ollamaUrl: cfg.llm.ollamaUrl, mlxUrl: cfg.llm.mlxUrl, opencodeUrl: cfg.llm.opencodeUrl, openaiUrl: cfg.llm.openaiUrl, claudeModel: cfg.llm.claudeModel },
     kalender: kalender ? { status: kalender.postStatus, auto: kalender.auto, schedule: kalender.schedule } : null,
+    statistics: statisticsSettings(data),
     server: {
       host: cfg.server.host, port: cfg.server.port, hasPassword: !!cfg.server.password,
       /** HOST/PORT aus der Umgebung gehen vor – dann ist das Feld im Dashboard wirkungslos */

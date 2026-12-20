@@ -1,7 +1,7 @@
 /** Original-Mail für das Dashboard: HTML entschärfen, damit sie so aussieht wie im Mailprogramm – ohne Skripte. */
 
 import sanitizeHtml from "sanitize-html";
-import type { PressMail } from "./mail.ts";
+import { mailText, type MailAttachment, type PressMail } from "./mail.ts";
 import { isBlockedLink } from "./rewrite.ts";
 
 export interface MailLink {
@@ -11,16 +11,18 @@ export interface MailLink {
   blocked: boolean;
 }
 
-export interface OriginalMail {
+export type OriginalMail = {
   subject: string;
   sender: string;
   to: string;
   date: string;
   body: string;
+  /** Mailtext samt gelesener Anhänge – Grundlage für Prüfliste und Vergleich */
+  fullText: string;
   hasHtml: boolean;
-  attachments: { filename: string; contentType: string; size: number }[];
+  attachments: MailAttachment[];
   links: MailLink[];
-}
+};
 
 /** Abmelde-, Profil- und Browser-Ansicht-Links sind für die Prüfung uninteressant. */
 const BORING_LINK = /unsubscribe|abmelden|abbestellen|newsletter.*(profil|settings)|view.*(browser|online)|im browser|webversion|mailto:/i;
@@ -44,18 +46,19 @@ export function mailLinks(mail: Pick<PressMail, "html" | "body">): MailLink[] {
   return [...links.values()].slice(0, 60);
 }
 
-export function originalMail(mail: PressMail): OriginalMail {
+export const originalMail = (mail: PressMail): OriginalMail => {
   return {
     subject: mail.subject,
     sender: mail.sender,
     to: mail.to ?? "",
     date: mail.date,
     body: mail.body,
+    fullText: mailText(mail),
     hasHtml: !!mail.html,
     attachments: mail.attachments ?? [],
     links: mailLinks(mail),
   };
-}
+};
 
 /**
  * Mail-HTML als eigenständige Seite. Skripte, Formulare und Tracking-Attribute fliegen raus,

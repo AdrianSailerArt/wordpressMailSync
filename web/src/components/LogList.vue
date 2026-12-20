@@ -9,6 +9,7 @@ const error = ref("");
 
 const labels: Record<LogEntry["kind"], [string, string, IconName]> = {
   published: ["Veröffentlicht", "bg-emerald-50 text-emerald-600 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300", "send"],
+  updated: ["Aktualisiert", "bg-emerald-50 text-emerald-600 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300", "pencil"],
   suggested: ["Vorschlag", "bg-sky-50 text-sky-600 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-300", "sparkles"],
   skipped: ["Übersprungen", "bg-zinc-100 text-zinc-500 ring-zinc-950/5 dark:bg-white/5 dark:text-zinc-400", "skip"],
   deleted: ["Gelöscht", "bg-zinc-100 text-zinc-500 ring-zinc-950/5 dark:bg-white/5 dark:text-zinc-400", "trash"],

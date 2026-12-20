@@ -65,6 +65,61 @@
   --shadow-lg: 6px 6px 0 0 var(--color-ink);
 }
 
+/* Color-Set: semantische Farben, hell und dunkel. Neue Komponenten nutzen nur diese. */
+:root {
+  --surface: #ffffff;
+  --fg: #000000;
+  --fg-muted: #4a4a4a;
+  --line: #000000;
+  --line-soft: #d8d8d8;
+  --accent: #922625;
+  --info: #1e6fbf;
+  --danger: #bf3230;
+  --success: #0b7048;
+  --warning: #ffbf00;
+  /* Karte: Land ohne Aufrufe, dann vier Stufen */
+  --map-empty: #e4e4e4;
+  --map-1: #b9d4ee;
+  --map-2: #7fb0de;
+  --map-3: #3f86c9;
+  --map-4: #155a99;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1a1a1a;
+    --fg: #ececec;
+    --fg-muted: #b4b4b4;
+    --line: #8c8c8c;
+    --line-soft: #3d3d3d;
+    --accent: #e67373;
+    --info: #4d97d9;
+    --danger: #e83d3a;
+  --success: #4fd39b;
+    --map-empty: #383838;
+    --map-1: #1f4566;
+    --map-2: #2f6da3;
+    --map-3: #4d97d9;
+    --map-4: #a5cdf0;
+  }
+}
+@theme inline {
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-accent: var(--accent);
+  --color-info: var(--info);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-map-empty: var(--map-empty);
+  --color-map-1: var(--map-1);
+  --color-map-2: var(--map-2);
+  --color-map-3: var(--map-3);
+  --color-map-4: var(--map-4);
+}
+
 @layer base {
   html {
     @apply bg-paper text-zinc-950 antialiased dark:bg-paper-dark dark:text-zinc-100;

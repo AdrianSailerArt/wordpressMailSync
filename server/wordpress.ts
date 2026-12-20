@@ -3,8 +3,12 @@
 import type { Config } from "./config.ts";
 import type { VideoInfo } from "./images.ts";
 import type { ImageAttachment } from "./mail.ts";
-import { slugify, type Article } from "./rewrite.ts";
+import { htmlToText, slugify, type Article } from "./rewrite.ts";
+import { pathOf } from "./statistics-data.ts";
 import { insertAtParagraphs, type ParagraphInsert } from "../shared/paragraphs.ts";
+import { ownLinks, relatedHtml } from "../shared/related.ts";
+import type { EditablePost } from "../shared/editorial.ts";
+import type { SeoFields, SeoPost } from "../shared/seo.ts";
 
 const SEO_META_KEYS = {
   yoast: { title: "_yoast_wpseo_title", description: "_yoast_wpseo_metadesc", keyword: "_yoast_wpseo_focuskw" },
@@ -40,6 +44,18 @@ export type WpMedia = {
   /** welche Begriffe gepasst haben */
   matched?: string[];
 };
+
+/** Veröffentlichter Beitrag der Website, zum Verlinken oder Aktualisieren */
+export type WpPost = { id: number; title: string; link: string; date: string; /** gemeinsame Begriffe (nur bei Vorschlägen) */ matched?: string[] };
+
+type RawSeoPost = {
+  id: number; link: string; title: { raw: string }; content: { raw: string };
+  meta?: Record<string, string | undefined>;
+  /** nur mit Yoast: was es in die Seite schreibt */
+  yoast_head_json?: { title?: string };
+};
+
+type RawPost = { id: number; date: string; link: string; title?: { rendered?: string } };
 
 /** Bild für den Beitrag: neu hochladen (aus der Mail) oder vorhandenes aus der Mediathek */
 export type PostImage = ImageAttachment | { mediaId: number };
@@ -223,6 +239,84 @@ export class WordPress {
     return rankMedia([...found.values()], terms, article.title).slice(0, limit);
   }
 
+  private async posts(query: Record<string, string | number>): Promise<WpPost[]> {
+    const res = await this.req("GET", "posts", { query: { status: "publish", per_page: 20, _fields: "id,date,link,title", ...query } });
+    return ((await res.json()) as RawPost[]).map((p) => ({ id: p.id, title: stripTags(p.title?.rendered ?? ""), link: p.link, date: p.date }));
+  }
+
+  /** Veröffentlichte Beiträge durchsuchen */
+  async searchPosts(search: string): Promise<WpPost[]> {
+    return search.trim() ? this.posts({ search: search.trim(), orderby: "relevance" }) : [];
+  }
+
+  /** Beiträge mit einem Schlagwort; leer, wenn es das Schlagwort nicht gibt */
+  private async postsByTag(name: string): Promise<WpPost[]> {
+    const [tag] = (await (await this.req("GET", "tags", { query: { slug: slugify(name), _fields: "id" } })).json()) as { id: number }[];
+    return tag ? this.posts({ tags: tag.id }) : [];
+  }
+
+  /** Ältere Beiträge zur selben Band oder zum selben Thema, beste Treffer zuerst */
+  async suggestPosts(article: Pick<Article, "title" | "tags" | "focus_keyword">, limit = 8): Promise<WpPost[]> {
+    const terms = mediaTerms(article);
+    const results = await Promise.allSettled(terms.flatMap((term) => [
+      this.searchPosts(term).then((posts) => ({ term, posts, tagged: false })),
+      this.postsByTag(term).then((posts) => ({ term, posts, tagged: true })),
+    ]));
+    // war WordPress gar nicht erreichbar, den Fehler zeigen statt „keine Treffer“
+    if (results.length && results.every((r) => r.status === "rejected")) throw (results[0] as PromiseRejectedResult).reason;
+    return rankPosts(results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])), article.title).slice(0, limit);
+  }
+
+  /** Beitrag mit unverändertem Inhalt (samt Block-Kommentaren) zum Bearbeiten */
+  async editablePost(id: number): Promise<EditablePost> {
+    const res = await this.req("GET", `posts/${id}`, { query: { context: "edit", _fields: "id,link,title,content,modified_gmt" } }).catch(explainEditError);
+    const post = (await res.json()) as { id: number; link: string; title: { raw: string }; content: { raw: string }; modified_gmt: string };
+    return { id: post.id, title: stripTags(post.title.raw), link: post.link, content: post.content.raw, modified: post.modified_gmt };
+  }
+
+  /** Nur den Inhalt ändern – Titel, Bilder, Kategorien und Adresse bleiben */
+  async updateContent(id: number, content: string): Promise<{ id: number; link: string }> {
+    const res = await this.req("POST", `posts/${id}`, { json: { content } }).catch(explainEditError);
+    return (await res.json()) as { id: number; link: string };
+  }
+
+  private get seoKeys() {
+    if (this.cfg.seoPlugin === "none") throw new Error("Dafür braucht die Website Yoast oder Rank Math (Einstellungen → Einrichtung → SEO-Plugin)");
+    return SEO_META_KEYS[this.cfg.seoPlugin];
+  }
+
+  /** Veröffentlichten Beitrag samt SEO-Feldern über seine Adresse finden */
+  async seoPost(link: string): Promise<SeoPost> {
+    const keys = this.seoKeys;
+    const slug = pathOf(link).split("/").at(-1)!;
+    if (!slug) throw new Error("Den Titel der Startseite änderst du direkt in WordPress");
+    const res = await this.req("GET", "posts", {
+      query: { slug, status: "publish", context: "edit", _fields: "id,link,title,content,meta,yoast_head_json" },
+    }).catch(explainEditError);
+    const post = ((await res.json()) as RawSeoPost[]).find((p) => pathOf(p.link) === pathOf(link));
+    if (!post) throw new Error("Diese Adresse ist kein Beitrag (sondern z. B. eine Seite oder Kategorie), oder der WordPress-Benutzer darf ihn nicht bearbeiten");
+    const [seo_title, meta_description] = [post.meta?.[keys.title], post.meta?.[keys.description]];
+    if (seo_title === undefined || meta_description === undefined) {
+      throw new Error("WordPress gibt die SEO-Felder nicht frei. Bitte wordpress/pressbot-seo-meta.php nach wp-content/mu-plugins/ kopieren.");
+    }
+    const title = stripTags(post.title.raw);
+    const own = /%/.test(seo_title) ? "" : seo_title;
+    return { id: post.id, link: post.link, title, seo_title, meta_description, shown: decodeHtml(post.yoast_head_json?.title ?? "") || own || title, text: htmlToText(post.content.raw) };
+  }
+
+  /** Nur SEO-Titel und Beschreibung ändern */
+  async updateSeo(id: number, fields: SeoFields): Promise<{ id: number; link: string }> {
+    const keys = this.seoKeys;
+    const save = async () => (await (await this.req("POST", `posts/${id}`, {
+      json: { meta: { [keys.title]: fields.seo_title, [keys.description]: fields.meta_description } },
+    }).catch(explainEditError)).json()) as RawSeoPost;
+    let post = await save();
+    // Yoast merkt sich die Ausgabe beim Speichern, WordPress schreibt die Felder aber erst danach: zeigt Yoast
+    // noch den alten Stand, übernimmt ihn ein zweites Speichern
+    if (post.yoast_head_json && decodeHtml(post.yoast_head_json.title ?? "") !== fields.seo_title) post = await save();
+    return { id: post.id, link: post.link };
+  }
+
   private async uploadImage(image: ImageAttachment, alt: string, caption: string): Promise<{ id: number; url: string }> {
     const filename = image.filename.replace(/[^\w.-]+/g, "_");
     const res = await this.req("POST", "media", {
@@ -255,7 +349,7 @@ export class WordPress {
       inserts.push({ after, html: figureHtml(id, url, article.title, caption) });
     }
     // alle Positionen beziehen sich auf die Absätze des Entwurfs, so wie im Dashboard gewählt
-    const content = insertAtParagraphs(article.content_html, inserts);
+    const content = insertAtParagraphs(article.content_html, inserts) + relatedHtml(ownLinks(article.internal_links ?? [], this.cfg.url));
 
     const payload: Record<string, unknown> = {
       title: article.title,
@@ -280,7 +374,16 @@ export class WordPress {
   }
 }
 
-const decodeHtml = (s: string) => s.replace(/&amp;/g, "&").replace(/&#0?39;|&#8217;/g, "'").replace(/&quot;/g, '"');
+const decodeHtml = (s: string) => s.replace(/&#0?39;|&#8217;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+  .replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+/** Autoren dürfen in WordPress nur eigene Beiträge ändern – das sagt die REST-API nur als Statuscode */
+const explainEditError = (err: unknown): never => {
+  if (/: 40[13] /.test(String(err))) {
+    throw new Error("Der WordPress-Benutzer darf diesen Beitrag nicht bearbeiten. Für Beiträge anderer Autoren braucht er die Rolle „Redakteur“.");
+  }
+  throw err;
+};
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -339,6 +442,33 @@ export const rankMedia = (items: WpMedia[], terms: string[], title = ""): WpMedi
     })
     .filter((m) => m.score > 0)
     .sort((a, b) => b.score - a.score || b.date.localeCompare(a.date));
+};
+
+/**
+ * Treffer zusammenführen: Begriff im Titel zählt am meisten, ein gemeinsames Schlagwort weniger. Ein allgemeines
+ * Schlagwort allein (Stadt, Genre) reicht nicht; kommt es auch im Titel des neuen Beitrags vor, schon.
+ */
+export const rankPosts = (found: { term: string; posts: WpPost[]; tagged: boolean }[], title: string): WpPost[] => {
+  const titleNorm = ` ${norm(title)} `;
+  const merged = new Map<number, { post: WpPost; matched: Map<string, number> }>();
+  for (const { term, posts, tagged } of found) {
+    const key = norm(term);
+    const own = titleNorm.includes(` ${key} `) ? 1 : 0;
+    for (const post of posts) {
+      const inTitle = ` ${norm(post.title)} `.includes(` ${key} `);
+      // Volltext-Treffer nur im Inhalt sind meist Zufall
+      const score = (inTitle ? 2 * key.split(" ").length : tagged ? 1 : 0) + own;
+      if (!inTitle && !tagged) continue;
+      const entry = merged.get(post.id) ?? { post, matched: new Map<string, number>() };
+      entry.matched.set(term, Math.max(entry.matched.get(term) ?? 0, score));
+      merged.set(post.id, entry);
+    }
+  }
+  return [...merged.values()]
+    .map(({ post, matched }) => ({ post: { ...post, matched: [...matched.keys()] }, score: [...matched.values()].reduce((a, b) => a + b, 0) }))
+    .filter((p) => p.score >= 2)
+    .sort((a, b) => b.score - a.score || b.post.date.localeCompare(a.post.date))
+    .map((p) => p.post);
 };
 
 /** Bild im Format des Block-Editors, damit WordPress es wie ein normal eingefügtes Bild behandelt. */

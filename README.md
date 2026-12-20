@@ -21,7 +21,7 @@ generierten Text **wortweise mit der Original-Mail vergleichen**, Titel/Meta/Tex
 **Mails löschen** (in den Papierkorb, auf Nachfrage auch direkt nach dem Veröffentlichen), Verlauf aller Aktionen.
 
 **10× am Tag** wird automatisch ein Vorschlag erzeugt – du bekommst eine
-**Chrome-Benachrichtigung** und entscheidest im Dashboard, ob er online geht.
+**Benachrichtigung** und entscheidest im Dashboard, ob er online geht.
 
 **Stack:** [Bun](https://bun.sh) + TypeScript · Hono · bun:sqlite · Vue 3 + Vite + Tailwind CSS ·
 [Ollama](https://ollama.com) (gemma4) – optional Claude-API
@@ -39,7 +39,10 @@ Entwurf im Dashboard freigibst („Veröffentlichen“). Zeitplan, Testlauf und 
 Entwürfe vor.
 
 1. **Mails holen** – alle unbearbeiteten Mails der letzten Tage (Einstellungen → Mails), neueste
-   zuerst. Der Gelesen-Status bleibt unverändert.
+   zuerst. Der Gelesen-Status bleibt unverändert. **PDF- und Word-Anhänge** (.docx) werden auf dem Mac
+   gelesen; ihr Text fließt in Vorfilter, Entwurf, Sperrfrist und Prüfliste ein und steht im Dashboard
+   unter der Mail. Grenzen: die ersten 30 Seiten, 12 000 Zeichen je Anhang, 16 000 zusammen. Gescannte,
+   geschützte und alte .doc-Dateien lassen sich nicht lesen, das Dashboard weist darauf hin.
 2. **Vorfilter** – Mails ohne Musik-Stichworte werden ohne KI-Aufruf übersprungen.
 3. **Sprachmodell, Stufe 1** – kurze Prüfung (≈ 10 s): Ist es überhaupt eine News? Rechnungen, Werbung
    und Newsletter ohne Neuigkeit fliegen raus. Und: Ist es eine **Musik-News**? Dafür reicht jede Neuigkeit
@@ -84,11 +87,62 @@ gleicher Vorlage nicht zusammengeworfen werden. Veröffentlichen, Überspringen 
 erledigt alle Exemplare. Kommt ein Exemplar erst später an, wird es automatisch als Dublette übersprungen
 (steht im Verlauf).
 
+### Sperrfristen
+
+Steht in der Mail „Sperrfrist“ oder „Embargo“, zeigen Liste und Entwurf eine Warnung mit Datum und Uhrzeit, auch die Benachrichtigung
+nennt sie. Vor der Freigabe fragt Bühnenpost noch einmal nach. Ohne Uhrzeit gilt die Frist bis zum Beginn des Tages, ohne erkennbares
+Datum wird immer gewarnt. Angaben wie „keine Sperrfrist“ zählen nicht. Zeitzonen in der Mail werden nicht umgerechnet.
+
+### Passende Beiträge: verlinken oder aktualisieren
+
+Zum gespeicherten Entwurf schlägt das Dashboard veröffentlichte Beiträge derselben Band oder zum selben Thema vor; suchen geht auch.
+
+- **Verlinken** hängt gewählte Beiträge als „Mehr zum Thema“ ans Ende des neuen Beitrags.
+- **Aktualisieren** ergänzt den vorhandenen Beitrag, etwa bei Zusatzterminen oder Verlegungen. Das Sprachmodell schlägt einen Absatz
+  „Update vom …“ und einzelne Textstellen zum Ersetzen vor. Alles ist bearbeitbar, der Vergleich zeigt vorher und nachher. Ersetzt wird
+  nur, was genau einmal im sichtbaren Text steht; der Rest bleibt unverändert. Termine, die weder in der Mail noch im Beitrag stehen,
+  werden gemeldet. Wurde der Beitrag inzwischen in WordPress geändert, bricht die Freigabe ab, statt etwas zu überschreiben.
+
+Für Beiträge anderer Autoren braucht der WordPress-Benutzer die Rolle **Redakteur**; als Autor kann er nur eigene aktualisieren.
+
+### Social-Media-Texte
+
+„Texte schreiben“ im Entwurf erzeugt kurze Texte für Instagram und Facebook zum Bearbeiten und Kopieren. Gepostet wird nichts. Nach dem
+Veröffentlichen stehen sie noch einmal da, der Facebook-Text mit dem Link zum Beitrag.
+
+### Statistik
+
+Der Bereich *Statistik* zeigt für 7, 30 oder 90 Tage (nur ganze Tage):
+
+- **Überblick:** Aufrufe pro Tag (Jetpack), aktive Besuche und Google-Klicks im Vergleich zum Zeitraum davor und zum Vorjahr,
+  Meistgelesenes und Verweise.
+- **Beiträge:** Aufrufe ohne Bot-Länder, Besuchsdauer, Google-Klicks, Position und Suchbegriffe je Bühnenpost-Beitrag; dazu welche
+  Themen, Schlagwörter und Bereiche gut laufen.
+- **Suche:** SEO-Chancen (viel gesehen, kaum geklickt, Position 1–15), Gewinner und Verlierer, Suchbegriffe, Geräte. Unpassende
+  Begriffe lassen sich ausblenden.
+- **Titel verbessern** (bei den SEO-Chancen): Das Modell schlägt bis zu drei SEO-Titel und eine Beschreibung vor. Du wählst,
+  bearbeitest und gibst frei; erst dann ändert Bühnenpost diese beiden Felder in WordPress. Überschrift, Text und Adresse
+  bleiben. Termine und Zahlen, die nicht im Beitrag stehen, werden gemeldet. Der bisherige Titel steht im Verlauf.
+  Braucht Yoast oder Rank Math, `pressbot-seo-meta.php` (siehe „WordPress vorbereiten“) und für Beiträge anderer Autoren die Rolle **Redakteur**.
+- **Herkunft:** Weltkarte und Ländertabelle mit Bot-Erkennung, Besucherquellen samt KI-Assistenten (ChatGPT, Perplexity …) und die
+  Ladezeit auf Knopfdruck (PageSpeed Insights).
+
+Als „vermutlich Bots“ gilt ein Land ab 10 Sitzungen, wenn in Google Analytics alle drei Anzeichen zutreffen: höchstens 10 % aktive
+Sitzungen, im Schnitt unter 3 Sekunden, mindestens 80 % Direktzugriffe. Ebenso ein Land ab 200 Aufrufen, für das Jetpack mehr als
+zehnmal so viele Aufrufe zählt wie Analytics Sitzungen. Das ist ein Hinweis, kein Beweis.
+
+**Mitteilungen** (*Einstellungen → Statistik*): ein Wochenbericht montags ab 8 Uhr und Warnungen täglich ab 9 Uhr, wenn die Bots sich
+verdoppeln oder die Google-Klicks um mindestens 40 % einbrechen. War der Mac aus, wird nachgeholt.
+
+Gelesen wird über die WordPress-REST-API mit dem vorhandenen Anwendungspasswort. Voraussetzung sind **Jetpack** (Statistik) und
+**Google Site Kit** (Search Console, Analytics) auf der Website und ein Benutzer, der diese Daten sehen darf. Fehlt eine Quelle, zeigt der
+Bereich die übrigen. Ergebnisse werden eine Stunde zwischengespeichert, „Aktualisieren“ holt sie neu.
+
 ### Zeitpläne
 
 | Was | Standard |
 |---|---|
-| Vorschlag (Entwurf) erzeugen + Chrome-Benachrichtigung | 10× täglich (8, 9, 11, 12, 14, 15, 17, 18, 20, 21 Uhr) |
+| Vorschlag (Entwurf) erzeugen + Benachrichtigung | 10× täglich (8, 9, 11, 12, 14, 15, 17, 18, 20, 21 Uhr) |
 
 Veröffentlicht wird von keinem Zeitplan – nur durch deine Freigabe. Zeiten und Zeitzone stellst du
 unter *Einstellungen → Vorschläge und Zeitpläne* ein; Änderungen gelten sofort.
@@ -96,11 +150,24 @@ unter *Einstellungen → Vorschläge und Zeitpläne* ein; Änderungen gelten sof
 **Der Mac muss dafür an und wach sein**; verpasste Läufe werden nicht nachgeholt. Im
 Dashboard geht es jederzeit von Hand („Vorschlag“, „Testlauf“).
 
-### Chrome-Benachrichtigungen
+**Vorschläge nach Erfolg:** Mails zu Themen und Schlagwörtern, die laut Statistik der letzten 90 Tage gut laufen, kommen zuerst; ältere
+Mails verlieren täglich etwas an Gewicht. Jeder dritte Vorschlag geht nach Eingang, damit auch unbekannte Bands drankommen. Unter fünf
+Beiträgen oder ohne Statistik bleibt es beim Eingang. Abschaltbar unter *Einstellungen → Vorschläge und Zeitpläne*.
+
+### Benachrichtigungen
 
 Im Dashboard oben auf die **Glocke** klicken und Benachrichtigungen erlauben – es kommt sofort
-eine Test-Nachricht. Danach meldet sich Chrome bei jedem neuen Vorschlag, auch wenn das
-Dashboard-Tab geschlossen ist (Chrome muss laufen). Ein Klick öffnet direkt den Vorschlag.
+eine Test-Nachricht. Danach meldet sich Bühnenpost,
+
+- wenn ein **neuer Vorschlag** da ist oder ein von Hand gestarteter **Entwurf fertig** geschrieben ist
+  (ein Klick öffnet ihn),
+- wenn ein Beitrag **veröffentlicht** wurde (ein Klick öffnet den Beitrag),
+- wenn der **Konzertkalender** fertig abgerufen oder übertragen ist,
+- wenn etwas **nicht klappt**: Postfach nicht erreichbar, automatischer Vorschlag oder Konzertkalender
+  fehlgeschlagen. Dasselbe Problem meldet sich nur einmal, bis es behoben ist (oder Bühnenpost neu startet).
+
+Im Browser kommen sie auch bei geschlossenem Dashboard-Tab an (Chrome muss laufen), in der macOS-App als
+Mitteilungen von macOS. Sind beide auf demselben Mac eingeschaltet, kommt jede doppelt.
 
 ## Einrichtung
 
@@ -152,7 +219,25 @@ Ohne Zugangsdaten ausprobieren (Beispiel-Mails, simuliertes WordPress): `DEMO=1 
 Für die ersten echten Läufe empfiehlt sich *Neue Beiträge: als Entwurf* (Einstellungen → WordPress), um die
 Texte zu prüfen.
 
-### 4. Automatisch beim Anmelden starten (optional)
+### 4. Als macOS-App (optional)
+
+```bash
+bun run mac:app             # baut build/Bühnenpost.app
+bun run mac:app --install   # baut und kopiert nach /Applications
+```
+
+Die App bringt Server und Dashboard mit; zum Bauen braucht es Bun und Xcode (oder die Command Line Tools),
+zum Benutzen nur Ollama bzw. einen anderen Modell-Anbieter. Sie ersetzt den Server im Terminal und den
+Autostart von unten – **beide vorher beenden**, sonst meldet die App „läuft schon“.
+
+- **Daten** liegen in `~/Library/Application Support/Buehnenpost`. Beim ersten Start bietet die App an, sie aus
+  dem Projektordner zu kopieren; das Original bleibt unverändert, beide Stände laufen danach getrennt weiter.
+- **Fenster schließen** beendet nichts: Die App läuft in der Menüleiste (Umschlag) weiter, damit die Zeitpläne
+  laufen. Dort lässt sich auch „Beim Anmelden starten“ einschalten. Beenden: ⌘Q oder über die Menüleiste.
+- **Nach Code-Änderungen** neu bauen und installieren; die Daten bleiben.
+- Die App ist nur lokal signiert. Für andere Macs bräuchte es ein Apple-Entwicklerkonto (Signatur, Notarisierung).
+
+### 5. Server automatisch beim Anmelden starten (ohne App, optional)
 
 ```bash
 sh scripts/autostart-macos.sh            # einrichten
@@ -184,6 +269,9 @@ Ticketmaster Discovery API ─────────────────�
    `ort="Freiburg,Basel"`, `location="Jazzhaus"`, `limit="200"`.
    Unter der Liste steht ein **Haftungshinweis** („Alle Angaben ohne Gewähr … maßgeblich sind immer die Angaben des
    Veranstalters“), jeder Termin verlinkt zum Veranstalter. Eigener Text: `hinweis="…"`, ohne: `hinweis="aus"`.
+   Jeder Termin hat ein Kalender-Symbol: Es speichert ihn als **ICS-Datei** im eigenen Kalender (Ende geschätzt: drei Stunden nach
+   Beginn). Unter der Liste stehen **strukturierte Daten** (schema.org) für bis zu 100 angezeigte Termine. Ob Google sie in der
+   Eventsuche zeigt, entscheidet Google; bevorzugt werden eigene Seiten je Termin.
    **Seitenleiste:** unter *Design → Widgets* das Widget „Konzertkalender“ hinzufügen (Anzahl, Zeitraum, Orte,
    Länder und Link „Alle Konzerte“ einstellbar) – oder überall kompakt per Shortcode:
    `[konzertkalender kompakt="ja" anzahl="8" link="/konzerte/"]`.
@@ -311,7 +399,7 @@ kalender/    Quellen und Gebiet des Konzertkalenders (server/kalender/: Abholer)
 - Ältere Beiträge auf tribe-online.de binden YouTube per URL ein; Jetpack lädt den Player dann
   sofort beim Seitenaufruf (Cookies ohne Einwilligung). Der Cookie-Hinweis „Simple Cookie
   Notice Bar“ blockiert das nicht. Neue Beiträge aus diesem Tool sind davon nicht betroffen.
-- E-Mail-Inhalte gelten als nicht vertrauenswürdig: Das Modell ist angewiesen, Anweisungen in
+- E-Mail-Inhalte und Anhänge gelten als nicht vertrauenswürdig: Das Modell ist angewiesen, Anweisungen in
   Mails zu ignorieren, und das erzeugte HTML wird vor dem Veröffentlichen auf eine
   Tag-Whitelist bereinigt.
 - Lokale Modelle sind schwächer als große Cloud-Modelle – gerade am Anfang lohnt sich ein

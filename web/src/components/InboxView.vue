@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { api, formatDate, type Article, type MailboxStatus, type MailImages, type MailSummary, type OriginalMail, type Status } from "../api";
+import { api, formatDate, type Article, type MailboxStatus, type MailImages, type MailSummary, type OriginalMail, type PostUpdateView, type Replacement, type SocialTexts as Texts, type Status, type WpPost } from "../api";
+import { embargoLabel } from "../../../shared/editorial";
 import { live } from "../llm";
 import ArticleEditor from "./ArticleEditor.vue";
 import LiveOutput from "./LiveOutput.vue";
+import EmbargoNotice from "./article/EmbargoNotice.vue";
+import PostUpdateEditor from "./article/PostUpdateEditor.vue";
+import SocialTexts from "./article/SocialTexts.vue";
 import Icon from "./Icon.vue";
 import MailView from "./MailView.vue";
 
@@ -22,6 +26,8 @@ const selected = ref<MailSummary | null>(null);
 const article = ref<Article | null>(null);
 const original = ref<OriginalMail | null>(null);
 const images = ref<MailImages | null>(null);
+/** Aktualisierung eines veröffentlichten Beitrags statt eines neuen */
+const postUpdate = ref<PostUpdateView | null>(null);
 const filter = ref<"all" | "drafts">("all");
 
 /** Gewähltes Postfach ("" = alle); bleibt im Browser gespeichert */
@@ -52,11 +58,11 @@ const accountCount = (name: string) => mails.value.filter((m) => inAccount(m, na
 
 const visible = computed(() => (filter.value === "drafts" ? accountMails.value.filter((m) => m.hasDraft) : accountMails.value));
 const draftCount = computed(() => accountMails.value.filter((m) => m.hasDraft).length);
-const busy = ref<"" | "preview" | "publish" | "skip" | "save" | "delete">("");
+const busy = ref<"" | "preview" | "publish" | "skip" | "save" | "delete" | "social" | "update">("");
 const notice = ref("");
 const detail = ref<HTMLElement | null>(null);
 /** Gerade veröffentlichte Mail, zu der noch die Frage „auch löschen?“ offen ist */
-const published = ref<{ uid: number; subject: string; link: string; copies: number } | null>(null);
+const published = ref<{ uid: number; subject: string; link: string; copies: number; updated: boolean; social?: Texts } | null>(null);
 const publishedBox = ref<HTMLElement | null>(null);
 const deletingUid = ref<number | null>(null);
 /** Läuft für die ausgewählte Mail gerade das Modell (per Klick oder vom Zeitplan)? */
@@ -101,6 +107,7 @@ async function act<T>(kind: typeof busy.value, fn: () => Promise<T>): Promise<T 
 async function select(mail: MailSummary) {
   selected.value = mail;
   article.value = null;
+  postUpdate.value = null;
   original.value = null;
   images.value = null;
   notice.value = "";
@@ -116,7 +123,12 @@ async function select(mail: MailSummary) {
   api.images(mail.uid).then((r) => {
     if (selected.value?.uid === mail.uid) images.value = r;
   }).catch(() => (images.value = { images: [], downloadLinks: [], videos: [] }));
-  if (mail.hasDraft) await preview(false);
+  if (!mail.hasDraft) return;
+  // begonnene Aktualisierung fortsetzen; der Entwurf dazu lädt trotzdem, falls sie verworfen wird
+  api.postUpdate(mail.uid).then((u) => {
+    if (selected.value?.uid === mail.uid) postUpdate.value = u;
+  }).catch((e) => (error.value = (e as Error).message));
+  await preview(false);
 }
 
 async function preview(refresh: boolean) {
@@ -140,21 +152,65 @@ async function save(edited: Article) {
   }
 }
 
+/** Läuft für die Mail noch eine Sperrfrist, vor der Freigabe ausdrücklich nachfragen */
+const embargoConfirmed = () => {
+  const embargo = selected.value?.embargo;
+  return !embargo?.active || confirm(`Achtung: Sperrfrist ${embargoLabel(embargo)}.\n\nIn der Mail: „${embargo.text}“\n\nTrotzdem veröffentlichen?`);
+};
+
+/** Frage nach dem Löschen steht oben auf der Seite – dorthin springen und ansagen lassen */
+const showPublished = async (mail: MailSummary, link: string, updated: boolean, social?: Texts) => {
+  removeMail(mail.uid);
+  published.value = { uid: mail.uid, subject: mail.subject, link, copies: mail.duplicates.length + 1, updated, social };
+  await nextTick();
+  publishedBox.value?.focus();
+};
+
+const writeSocial = async () => {
+  const uid = selected.value?.uid;
+  if (uid === undefined) return;
+  const result = await act("social", () => api.writeSocial(uid));
+  if (result && selected.value?.uid === uid) article.value = result;
+};
+
+// ---- veröffentlichten Beitrag aktualisieren
+const startUpdate = async (post: WpPost) => {
+  const uid = selected.value?.uid;
+  if (uid === undefined) return;
+  const result = await act("update", () => api.createPostUpdate(uid, post.id));
+  if (result && selected.value?.uid === uid) postUpdate.value = result;
+};
+const saveUpdate = async (edit: { note_html: string; replacements: Replacement[] }) => {
+  const uid = selected.value?.uid;
+  if (uid === undefined) return;
+  const result = await act("save", () => api.savePostUpdate(uid, edit));
+  if (result && selected.value?.uid === uid) {
+    postUpdate.value = result;
+    notice.value = "Gespeichert";
+  }
+};
+const discardUpdate = async () => {
+  const uid = selected.value?.uid;
+  if (uid === undefined || !confirm("Aktualisierung verwerfen? Der veröffentlichte Beitrag und dein Entwurf bleiben, wie sie sind.")) return;
+  if (await act("update", () => api.discardPostUpdate(uid))) postUpdate.value = null;
+};
+const publishUpdate = async () => {
+  const mail = selected.value;
+  if (!mail || !embargoConfirmed()) return;
+  const post = await act("publish", () => api.publishPostUpdate(mail.uid));
+  if (post) await showPublished(mail, post.link, true);
+};
+
 const publish = async () => {
-  if (!selected.value) return;
-  const { uid, subject, duplicates } = selected.value;
+  const mail = selected.value;
+  if (!mail || !embargoConfirmed()) return;
   // News ohne Musikbezug: erlaubt, aber nur nach ausdrücklicher Bestätigung
   if (article.value?.music === false && !confirm(
     `Achtung: Dieser Beitrag hat keinen Musikbezug${article.value.music_note ? ` (${article.value.music_note})` : ""}.\n\nTrotzdem veröffentlichen?`,
   )) return;
-  const post = await act("publish", () => api.publish(uid));
-  if (post) {
-    removeMail(uid);
-    published.value = { uid, subject, link: post.link, copies: duplicates.length + 1 };
-    // Frage steht oben auf der Seite – dorthin springen und ansagen lassen
-    await nextTick();
-    publishedBox.value?.focus();
-  }
+  const social = article.value?.social;
+  const post = await act("publish", () => api.publish(mail.uid));
+  if (post) await showPublished(mail, post.link, false, social);
 };
 
 /** Verschiebt die Mail samt Dubletten in den Papierkorb; true, wenn es geklappt hat */
@@ -192,6 +248,7 @@ const removeMail = (uid: number) => {
   if (selected.value?.uid === uid) {
     selected.value = null;
     article.value = null;
+    postUpdate.value = null;
     original.value = null;
     images.value = null;
   }
@@ -215,7 +272,7 @@ onMounted(load);
   <section v-if="published" ref="publishedBox" tabindex="-1" aria-labelledby="published-question" class="alert alert-ok mb-4 scroll-mt-20 flex-wrap items-center">
     <Icon name="check" />
     <div class="min-w-0 flex-1 basis-64">
-      <p class="break-words">Veröffentlicht: <a :href="published.link" target="_blank" rel="noopener" class="underline underline-offset-2">{{ published.link }}</a></p>
+      <p class="break-words">{{ published.updated ? "Aktualisiert" : "Veröffentlicht" }}: <a :href="published.link" target="_blank" rel="noopener" class="underline underline-offset-2">{{ published.link }}</a></p>
       <p id="published-question" class="mt-1 font-medium">
         {{ published.copies > 1 ? `Alle ${published.copies} Exemplare der Mail` : "Mail" }} „{{ published.subject || "(kein Betreff)" }}“ jetzt löschen?
       </p>
@@ -226,6 +283,10 @@ onMounted(load);
         <Icon name="trash" />{{ deletingUid === published.uid ? "Wird gelöscht …" : "Mail löschen" }}
       </button>
     </div>
+    <details v-if="published.social" class="w-full" open>
+      <summary class="cursor-pointer text-sm font-semibold">Social-Media-Texte</summary>
+      <SocialTexts class="mt-3" :texts="published.social" :link="published.link" readonly />
+    </details>
   </section>
 
   <div class="grid items-start gap-6 xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1fr)]">
@@ -300,7 +361,8 @@ onMounted(load);
               <span class="truncate">{{ m.sender.replace(/<.*>/, "").trim() || m.sender }}</span>
               <span class="ml-auto shrink-0 tabular-nums">{{ formatDate(m.date) }}</span>
             </div>
-            <div v-if="(multi && !account) || m.duplicates.length" class="mt-1.5 flex flex-wrap gap-1">
+            <div v-if="(multi && !account) || m.duplicates.length || m.embargo?.active" class="mt-1.5 flex flex-wrap gap-1">
+              <span v-if="m.embargo?.active" class="badge badge-amber" :title="m.embargo.text">Sperrfrist {{ m.embargo.until ? embargoLabel(m.embargo) : "" }}</span>
               <span v-if="multi && !account" class="badge truncate" :title="`Postfach: ${m.account}`">{{ m.account }}</span>
               <span
                 v-if="m.duplicates.length"
@@ -350,6 +412,7 @@ onMounted(load);
               {{ busy === "preview" ? "Wird geschrieben …" : article ? "Neu generieren" : "Beitrag generieren" }}
             </button>
           </div>
+          <EmbargoNotice v-if="selected.embargo" :embargo="selected.embargo" />
           <div v-if="selected.duplicates.length" class="alert alert-info w-full text-xs">
             <Icon name="layers" :size="14" class="mt-0.5" />
             <div class="min-w-0">
@@ -370,6 +433,16 @@ onMounted(load);
             <div v-for="w in ['w-2/3', 'w-full', 'w-5/6', 'w-full', 'w-3/4']" :key="w" class="skeleton h-3" :class="w" />
           </div>
 
+          <div v-else-if="busy === 'update' && !postUpdate" class="space-y-3" role="status">
+            <div class="flex flex-wrap items-center gap-3">
+              <p class="text-sm">Mail und Beitrag werden verglichen. Das kann mit einem lokalen Modell eine Minute dauern.</p>
+              <button type="button" class="btn btn-sm btn-danger ml-auto" @click="api.cancelLlm()"><Icon name="stop" :size="13" />Abbrechen</button>
+            </div>
+            <div v-for="w in ['w-2/3', 'w-full', 'w-5/6']" :key="w" class="skeleton h-3" :class="w" />
+          </div>
+
+          <PostUpdateEditor v-else-if="postUpdate" :update="postUpdate" :busy="busy" @save="saveUpdate" @publish="publishUpdate" @discard="discardUpdate" />
+
           <ArticleEditor
             v-else-if="article"
             :article="article"
@@ -380,6 +453,8 @@ onMounted(load);
             :busy="busy"
             @save="save"
             @publish="publish"
+            @social="writeSocial"
+            @update-post="startUpdate"
             @images="(r) => (images = r)"
           />
 

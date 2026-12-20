@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mailCsp, mailLinks, renderMailHtml } from "../server/mail-view.ts";
-import { compareDates, findDates } from "../web/src/dates.ts";
+import { compareDates, findDates } from "../shared/dates.ts";
 
 const mail = {
   uid: 1, messageId: "<1@test>", subject: "", sender: "", date: "", body: "",
@@ -41,4 +41,9 @@ test("Abgleich: fehlende, erfundene und Termine mit falschem Jahr", () => {
   const { fromMail, onlyArticle } = compareDates("12.03.2027 Hamburg, 14.03.2027 Köln, 15.03.2027 München", "12.03.2027 – Hamburg, 14.03.2026 – Köln, 20.03.2027 – Berlin");
   expect(fromMail.map((d) => d.match)).toEqual(["ok", "year", "missing"]);
   expect(onlyArticle.map((d) => d.text)).toEqual(["14.03.2026", "20.03.2027"]);
+});
+
+test("Termin direkt vor einem Komma wird erkannt, ein Preis nicht", () => {
+  expect(findDates("14.11.2026, 10 Uhr und 12.03., Köln").map((d) => d.key)).toEqual(["14.11.", "12.03."]);
+  expect(findDates("Kosten: 1.10.200,50 €")).toEqual([]);
 });

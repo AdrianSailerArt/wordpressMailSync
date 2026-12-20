@@ -45,10 +45,13 @@ watch([showHtml, frameUrl], async () => {
 
 const size = (bytes: number) => (bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 
+/** Anhänge, deren Text gelesen wurde oder werden sollte */
+const documents = computed(() => (props.original?.attachments ?? []).filter((a) => a.text || a.note));
+
 const articleText = computed(() => (props.article ? `${props.article.title}\n${htmlToPlain(props.article.content_html)}` : ""));
-const dates = computed(() => (props.article && props.original ? compareDates(props.original.body, articleText.value) : null));
+const dates = computed(() => (props.article && props.original ? compareDates(props.original.fullText, articleText.value) : null));
 const strangeLinks = computed(() =>
-  props.article && props.original ? foreignLinks(props.article.content_html, props.original.links.map((l) => l.url), props.original.body) : [],
+  props.article && props.original ? foreignLinks(props.article.content_html, props.original.links.map((l) => l.url), props.original.fullText) : [],
 );
 const usedInArticle = (url: string) => !!props.article?.content_html.includes(url.replace(/&/g, "&amp;")) || !!props.article?.content_html.includes(url);
 const host = (url: string) => {
@@ -81,7 +84,7 @@ const problems = computed(() => (dates.value?.onlyArticle.length ?? 0) + (dates.
           <dt class="text-zinc-500">Anhänge</dt>
           <dd class="flex flex-wrap gap-1.5">
             <span v-for="a in original.attachments" :key="a.filename" class="badge">
-              {{ a.filename }} <span class="opacity-60">· {{ size(a.size) }}</span>
+              {{ a.filename }} <span class="opacity-60">· {{ size(a.size) }}</span><template v-if="a.text"> · Text gelesen</template>
             </span>
           </dd>
         </template>
@@ -119,6 +122,15 @@ const problems = computed(() => (dates.value?.onlyArticle.length ?? 0) + (dates.
         title="Original-Mail"
       />
       <div v-else class="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{{ original.body }}</div>
+
+      <!-- Inhalt der Anhänge: fließt in Entwurf und Prüfliste ein -->
+      <div v-for="(a, i) in documents" :key="i" class="border-t border-line px-4 py-3 text-sm">
+        <details v-if="a.text">
+          <summary class="cursor-pointer font-semibold break-words">Text aus {{ a.filename }}<span v-if="a.note" class="font-normal text-fg-muted"> · {{ a.note }}</span></summary>
+          <p class="mt-2 max-h-96 overflow-y-auto leading-relaxed break-words whitespace-pre-wrap" tabindex="0">{{ a.text }}</p>
+        </details>
+        <p v-else class="flex items-start gap-2 text-fg-muted"><Icon name="alert" :size="14" class="mt-0.5 shrink-0" /><span class="min-w-0 break-words">{{ a.filename }}: {{ a.note }}. Bitte selbst ansehen.</span></p>
+      </div>
     </div>
 
     <!-- Prüfliste -->

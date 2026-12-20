@@ -29,7 +29,7 @@ export function findDates(text: string): FoundDate[] {
     if (!out.has(id)) out.set(id, { key, year, text: raw.trim(), at });
   };
   // Zahlenformat; die Lookbehind/-ahead verhindern Treffer in Uhrzeiten, Preisen und Versionsnummern
-  for (const m of text.matchAll(/(?<![\d.,:])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2}(?!\d))?(?![\d,])/g)) add(+m[1]!, +m[2]!, m[3], m[0], m.index);
+  for (const m of text.matchAll(/(?<![\d.,:])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2}(?!\d))?(?!\d|,\d)/g)) add(+m[1]!, +m[2]!, m[3], m[0], m.index);
   for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:\\.|st|nd|rd|th)?\\s+(${MONTH})\\.?(?![a-zä])(?:,?\\s+(\\d{4}))?`, "gi"))) {
     add(+m[1]!, MONTHS[m[2]!.toLowerCase()]!, m[3], m[0], m.index);
   }

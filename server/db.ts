@@ -7,7 +7,9 @@ import type { Fingerprint } from "./duplicates.ts";
 import type { LlmTrace } from "./llm-events.ts";
 import { ArticleSchema, type Article } from "./rewrite.ts";
 
-export type LogKind = "published" | "suggested" | "skipped" | "deleted" | "error" | "run";
+import type { PostUpdate } from "../shared/editorial.ts";
+
+export type LogKind = "published" | "updated" | "suggested" | "skipped" | "deleted" | "error" | "run";
 
 export interface LogEntry {
   id: number;
@@ -36,6 +38,8 @@ export class Store {
       endpoint TEXT PRIMARY KEY, subscription TEXT NOT NULL, created_at TEXT NOT NULL)`);
     this.db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     this.db.run("CREATE TABLE IF NOT EXISTS traces (uid INTEGER PRIMARY KEY, trace TEXT NOT NULL, updated_at TEXT NOT NULL)");
+    // begonnene Aktualisierung eines veröffentlichten Beitrags, je Mail
+    this.db.run("CREATE TABLE IF NOT EXISTS post_updates (uid INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)");
     // Konzertkalender: Antworten des Sprachmodells je Seitenabschnitt – unveränderte Abschnitte nicht neu lesen
     this.db.run("CREATE TABLE IF NOT EXISTS kalender_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, ts TEXT NOT NULL)");
     this.db.run(`CREATE TABLE IF NOT EXISTS log (
@@ -59,6 +63,21 @@ export class Store {
 
   deleteDraft(uid: number): void {
     this.db.query("DELETE FROM drafts WHERE uid = ?").run(uid);
+    this.deletePostUpdate(uid);
+  }
+
+  getPostUpdate(uid: number): PostUpdate | null {
+    const row = this.db.query<{ data: string }, [number]>("SELECT data FROM post_updates WHERE uid = ?").get(uid);
+    return row ? (JSON.parse(row.data) as PostUpdate) : null;
+  }
+
+  savePostUpdate(uid: number, update: PostUpdate): void {
+    this.db.query("INSERT OR REPLACE INTO post_updates (uid, data, updated_at) VALUES (?, ?, ?)")
+      .run(uid, JSON.stringify(update), new Date().toISOString());
+  }
+
+  deletePostUpdate(uid: number): void {
+    this.db.query("DELETE FROM post_updates WHERE uid = ?").run(uid);
   }
 
   /** Erledigte Mails (veröffentlicht oder übersprungen) – unabhängig von IMAP-Markierungen. */
@@ -143,6 +162,13 @@ export class Store {
   log(kind: LogKind, subject = "", detail = "", link = ""): void {
     this.db.query("INSERT INTO log (ts, kind, subject, detail, link) VALUES (?, ?, ?, ?, ?)")
       .run(new Date().toISOString(), kind, subject, detail, link);
+  }
+
+  /** Über Bühnenpost veröffentlichte Beiträge, neueste zuerst; jede Adresse einmal */
+  publishedPosts(): { title: string; link: string; publishedAt: string }[] {
+    return this.db.query<{ title: string; link: string; publishedAt: string }, []>(
+      "SELECT subject AS title, link, MAX(ts) AS publishedAt FROM log WHERE kind = 'published' AND link != '' GROUP BY link ORDER BY publishedAt DESC",
+    ).all();
   }
 
   recentLog(limit = 100): LogEntry[] {

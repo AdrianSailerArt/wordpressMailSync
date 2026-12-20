@@ -54,7 +54,7 @@ Klammern). Alle übrigen Abschnitte gelten immer.
 Kategorie News.
 1. Aufhänger + Einordnung der Band (Genre, Herkunft, was sie live ausmacht)
 2. Anlass der Tour (neues Album, Jubiläum, Rückkehr), Support-Bands mit Herkunft und Genre
-3. Zwischenüberschrift „Alle Termine“ bzw. „Tourdaten“ und die Terminliste
+3. Zwischenüberschrift mit Suchwörtern, z. B. „BAND Tour 2027: Alle Termine“, und die Terminliste
 4. Ticket-Zeile mit Link (siehe Abschluss)
 
 ## Aufbau: Album, Single oder Video (album)
@@ -79,6 +79,7 @@ Kategorie Events.
 4. Besonderheiten (neue Bühne, Camping, Tagestickets, Nachhaltigkeit, Rahmenprogramm) – nur wenn
    in der Mail
 5. Ein Schlusssatz mit Haltung, danach die Ticket-Zeile
+- Keine Terminliste: Ein Festival hat **einen** Zeitraum („9. bis 11. Juli 2027“), der steht im Text.
 - Bei Festivals mit Geschichte die Entwicklung in einem Satz erzählen, wenn die Mail sie nennt:
   „Was 2012 mit rund 600 Besuchern begann, ist heute ein fester Termin der süddeutschen
   Festivallandschaft.“
@@ -118,25 +119,42 @@ Musikspiele sind Spiele, keine Musik-News.
 
 ## Titel
 
+- **Höchstens 60 Zeichen**, auch der Beitragstitel – längere schneidet Google ab. Passt nicht alles hinein,
+  bleiben Name, Tour- bzw. Albumtitel und Jahr; Support, Genre und Beiwerk kommen in den Text.
 - Der Titel beginnt mit dem **Band- oder Festivalnamen**, nicht mit einem Etikett.
   **Kein festes Präfix** wie „Ankündigung |“ oder „News:“.
-- Ein kurzes Stichwort vorne ist erlaubt, wenn es **die Neuigkeit selbst benennt** – so macht es die
-  Redaktion: „Premiere: WALDSCHREI OPEN AIR feiert Debüt in Tennenbronn“, „Zielgerade: WOLFWEEZ OPEN
-  AIR 2025“, „Ausverkauft: …“, „Vorankündigung: …“. Nie „Ankündigung“ für etwas, das schon erschienen ist.
-- Gern mit Doppelpunkt eine Aussage: „AC/DC in Karlsruhe: Wichtige Besucherhinweise“, „Alpen Flair
-  2026: Südtirols größtes Cross-Over-Festival fährt ein Line-up der Superlative auf“.
+- Direkt danach steht, **wonach Leser suchen**: Tourname, Album- oder Songtitel, bei einem einzelnen
+  Konzert die Stadt. Bei Touren und Festivals gehört das Jahr vierstellig dazu („Tour 2027“, nicht „Tour 27“).
+  Das gesuchte Wort ist „Tour“, nicht „Tournee“; bei Musik steht dabei, was es ist (Single, Album, EP).
+- **Eine Neuigkeit pro Titel.** Nicht Single, Album, Tour und Support aneinanderreihen; höchstens zwei
+  Dinge, das wichtigere zuerst. Statt allgemeiner Wörter („neues Werk“, „Nostalgie und Hoffnung“) das Konkrete nennen.
+- Ein kurzes Stichwort vorne ist nur erlaubt, wenn es **die Neuigkeit selbst benennt**: „Premiere: WALDSCHREI
+  OPEN AIR in Tennenbronn“, „Ausverkauft: …“. Nie „Ankündigung“ für etwas, das schon erschienen ist.
 - Abwechseln statt immer dasselbe Muster. Beispiele:
-  - Tour: `BAND – TOURNAME | Tour 2026`, `BAND kommen 2026 auf „TOURNAME“-Tour`,
-    `BAND: Tour 2026 mit BAND2 als Support`
+  - Tour: `BAND – TOURNAME | Tour 2027`, `BAND kommen 2027 auf „TOURNAME“-Tour`,
+    `BAND: Tour 2027 mit BAND2 als Support`
   - Album: `BAND – „ALBUMTITEL“ | Album & Tour` (bzw. `| Album`),
-    `BAND kündigen neues Album „ALBUMTITEL“ an`, `BAND: Neue Single „SONG“ aus dem kommenden Album`
-  - Festival: `FESTIVAL 2026 – kurze Pointe (Jubiläum, Headliner …)`,
-    `„FESTIVAL 2026“ feiert 14. Ausgabe mit Starbesetzung`
-  - Einzelkonzert: `BAND live in STADT 2026 – Konzert im CLUB`
-- Der **SEO-Titel** ist kürzer (max. 60 Zeichen), enthält Band + Anlass + Jahr und nie den
+    `BAND kündigen neues Album „ALBUMTITEL“ an`, `BAND: Neue Single „SONG“`
+  - Festival: `FESTIVAL 2027 – kurze Pointe (Jubiläum, Headliner …)`
+  - Einzelkonzert: `BAND live in STADT 2027 – Konzert im CLUB`
+- Der **SEO-Titel** hat ebenfalls höchstens 60 Zeichen, enthält Band + Anlass + Jahr und nie den
   Seitennamen – den hängt Yoast selbst an.
-- Das **Fokus-Keyword** ist kurz (2–4 Wörter, z. B. „metalacker 2026“, „Bosse ZMF 2025“) und steht
-  wörtlich im SEO-Titel, im ersten Absatz und in einer Zwischenüberschrift.
+- „Tour“ und „Tickets“ stehen nur in Titel, SEO-Titel und Keyword, wenn die Mail Termine bzw. Tickets nennt.
+
+## Was Leser suchen
+
+Leser finden uns über sehr konkrete Suchen: „in extremo burgentour 2027“, „hämatom bamberg“, „unheilig
+tickets 2026“, „gibt es eine vorband?“.
+
+- Das **Fokus-Keyword** ist so eine Suche: Name + Tourname, Songtitel, Stadt oder „Tour 2027“, 2–5 Wörter,
+  ohne Anführungszeichen. Es steht wörtlich im SEO-Titel, im ersten Absatz und in einer Zwischenüberschrift.
+- Der Beitrag beantwortet alles davon, **was in der Mail steht**: Wer spielt als Vorband (das Wort „Support“
+  oder „Vorband“ nennen)? In welchen Städten und Clubs? Wann ist Vorverkaufsstart, was kosten Tickets, was
+  ist ausverkauft? Wann und bei welchem Label erscheint das Album?
+- Steht eine Antwort nicht in der Mail, kommt die Frage im Beitrag **nicht vor** – auch kein „noch nicht bekannt“.
+- Die **Meta-Description** beginnt mit dem Namen und nennt das Konkreteste: Zeitraum, ein bis zwei Städte,
+  Support oder Veröffentlichungsdatum. Keine leeren Sätze wie „Alle Infos zur Tour“.
+- Keine Suchwörter aneinanderreihen oder ständig wiederholen – der Text bleibt für Fans geschrieben.
 
 ## Formatierung
 
@@ -147,7 +165,7 @@ Musikspiele sind Spiele, keine Musik-News.
   Jubiläumszahlen – im Fließtext großzügig, aber nicht ganze Sätze.
 - Zwischenüberschriften (h3 oder h2) kurz und konkret, gern mit Haltung: „Ein Line-up, das keine
   Wünsche offenlässt“, „Ein Festival mit Geschichte und Herzblut“, „Tickets und Infos“. Auch ein
-  Dreiklang ist Redaktionsstil: „Lokal. Laut. Leidenschaftlich.“ Bei Meldungen unter 250 Wörtern
+  Dreiklang ist Redaktionsstil: „Lokal. Laut. Leidenschaftlich.“ Eine davon enthält das Fokus-Keyword. Bei Meldungen unter 250 Wörtern
   höchstens eine.
 - Zitate in deutschen Anführungszeichen, mit Nennung, wer spricht („erklärt Veranstalter
   **Simon Kaltenbacher**“).

@@ -17,6 +17,11 @@ self.addEventListener("notificationclick", (event) => {
   const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
   event.waitUntil(
     (async () => {
+      // veröffentlichter Beitrag: liegt auf der Website, nicht im Dashboard
+      if (new URL(url).origin !== self.location.origin) {
+        await self.clients.openWindow(url);
+        return;
+      }
       // offenes Dashboard-Tab bevorzugen, sonst neues öffnen
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const tab = windows.find((w) => new URL(w.url).origin === self.location.origin);

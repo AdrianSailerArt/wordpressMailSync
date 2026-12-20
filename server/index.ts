@@ -13,13 +13,20 @@ import { Kalender, type Auswahl, type KalenderResult } from "./kalender/sync.ts"
 import { addLocation, editQuellen, removeLocation, removeOrt, setOrt, updateLocation, type LocationInput } from "./kalender/locations.ts";
 import { erkennen } from "./kalender/erkennen.ts";
 import { loadQuellen } from "./kalender/events.ts";
+import { appToken } from "./mac-bridge.ts";
 import { mailCsp } from "./mail-view.ts";
-import { applySetup, loadSetup, mergeSetup, publicSetup, saveSetup, testWordPress, type SetupInput } from "./setup.ts";
+import { applySetup, loadSetup, mergeSetup, publicSetup, saveSetup, statisticsSettings, testWordPress, type SetupInput } from "./setup.ts";
 import {
   addAccount, guessServer, removeAccount, saveAccounts, testConnection, toPublic, updateAccount,
   type AccountInput, type MailAccount,
 } from "./accounts.ts";
-import { ArticleSchema, defaultModel } from "./rewrite.ts";
+import { createPageSpeed, type SpeedPage } from "./page-speed.ts";
+import { StatisticsService, wpReader } from "./statistics.ts";
+import { createRanker } from "./suggestion-ranking.ts";
+import { createStatisticsReporter } from "./statistics-report.ts";
+import { STATISTICS_RANGES, type StatisticsRange } from "./statistics-types.ts";
+import { demoPosts, demoWpGet } from "./demo.ts";
+import { ArticleSchema, CancelledError, defaultModel } from "./rewrite.ts";
 
 const wiring = createApp();
 const { cfg, store, push, events, rewriter, pipeline, mailboxes } = wiring;
@@ -48,6 +55,8 @@ const kalenderCfg = { ...loadKalenderConfig(), llm: cfg.llm, wp: cfg.wp };
 applySetup(cfg, kalenderCfg, loadSetup(store), wiring.defaults);
 const kalender = new Kalender(kalenderCfg, () => rewriter.model, store);
 const lastKalender = (): KalenderResult | null => JSON.parse(store.getSetting("kalender_last") ?? "null");
+const kalenderProblem = (body: string) =>
+  pipeline.alerts.problem({ title: "Konzertkalender fehlgeschlagen", body, url: "/#kalender", tag: "kalender-fehler" });
 /** `selected`: Anzahl einzeln übertragener Termine, `sources`: einzeln übertragene Quellen */
 const saveKalender = (result: KalenderResult, selected?: number, sources?: string[]) => {
   store.setSetting("kalender_last", JSON.stringify(result));
@@ -64,7 +73,13 @@ const saveKalender = (result: KalenderResult, selected?: number, sources?: strin
     sendFailed.length && `Übertragen fehlgeschlagen bei ${sendFailed.map((s) => s.name).join(", ")}`,
     fetchFailed.length && `nicht abrufbar: ${fetchFailed.map((s) => s.name).join(", ")}`,
   ].filter(Boolean);
-  store.log(failed ? "error" : "run", "Konzertkalender", `${what}${notes.length ? ` – ${notes.join(" · ")}` : ""}`);
+  const text = `${what}${notes.length ? ` – ${notes.join(" · ")}` : ""}`;
+  store.log(failed ? "error" : "run", "Konzertkalender", text);
+  if (failed) kalenderProblem(text);
+  else if (!result.cancelled) {
+    pipeline.alerts.resolved("kalender-fehler");
+    pipeline.alerts.info({ title: "Konzertkalender fertig", body: text, url: "/#kalender", tag: "kalender" });
+  }
   return result;
 };
 const kalenderLog = (line: string) => console.log(`[Kalender] ${line}`);
@@ -80,6 +95,7 @@ const inBackground = (task: () => Promise<unknown>) => {
   task().catch((err) => {
     console.error(`[Kalender] Fehler: ${message(err)}`);
     store.log("error", "Konzertkalender", message(err));
+    kalenderProblem(message(err));
   });
 };
 /**
@@ -89,26 +105,75 @@ const inBackground = (task: () => Promise<unknown>) => {
  */
 let suggestJob: Cron | null = null;
 let kalenderJob: Cron | null = null;
-const job = (pattern: string, timezone: string, label: string, task: () => Promise<unknown>) =>
+const job = (pattern: string, timezone: string, label: string, task: () => Promise<unknown>, onError: (text: string) => void) =>
   new Cron(pattern, { timezone, protect: true }, async () => {
     try {
       await task();
     } catch (err) {
       console.error(`[${label}] Fehler: ${message(err)}`);
+      if (!(err instanceof CancelledError)) onError(message(err));
     }
   });
-function schedule() {
+const suggestProblem = (body: string) => {
+  // ist kein Postfach erreichbar, hat sich das schon gemeldet
+  const boxes = pipeline.mailboxStatus();
+  if (boxes.length && boxes.every((m) => m.error)) return;
+  pipeline.alerts.problem({ title: "Automatischer Vorschlag fehlgeschlagen", body, url: "/#verlauf", tag: "vorschlag-fehler" });
+};
+const schedule = () => {
   for (const j of [suggestJob, kalenderJob]) j?.stop();
   const tz = cfg.limits.timezone;
-  suggestJob = job(cfg.limits.suggestSchedule, tz, "Vorschlag", async () => console.log(`[Vorschlag] ${(await pipeline.suggest()).message}`));
-  kalenderJob = kalenderCfg.auto ? job(kalenderCfg.schedule, tz, "Kalender", () => runKalender()) : null;
-}
+  suggestJob = job(cfg.limits.suggestSchedule, tz, "Vorschlag", async () => {
+    console.log(`[Vorschlag] ${(await pipeline.suggest()).message}`);
+    pipeline.alerts.resolved("vorschlag-fehler");
+  }, suggestProblem);
+  kalenderJob = kalenderCfg.auto ? job(kalenderCfg.schedule, tz, "Kalender", () => runKalender(), kalenderProblem) : null;
+};
 schedule();
+
+const wpGet = wiring.demo ? demoWpGet : wpReader(cfg.wp);
+const statistics = new StatisticsService(cfg.wp, cfg.limits, wiring.demo ? demoPosts : () => store.publishedPosts(), wpGet);
+// Vorschläge nach Erfolg: 90 Tage, damit auch seltene Themen genug Beiträge haben
+pipeline.useRanker(async () => {
+  const [{ posts }, { tags }] = await Promise.all([statistics.load(90), statistics.insights(90)]);
+  return createRanker(posts, tags);
+});
+const pageSpeed = createPageSpeed(cfg.wp, store, wpGet);
+/** Startseite auf beiden Geräten und die bei Google meistgeklickte Seite */
+const speedPages = async (): Promise<SpeedPage[]> => {
+  const home = { title: "Startseite", link: `${cfg.wp.url}/` };
+  const top = (await statistics.load(30)).posts.filter((p) => p.search?.clicks).sort((a, b) => b.search!.clicks - a.search!.clicks)[0];
+  return [{ ...home, strategy: "mobile" }, { ...home, strategy: "desktop" }, ...(top ? [{ title: top.title, link: top.link, strategy: "mobile" as const }] : [])];
+};
+const reporter = createStatisticsReporter({
+  source: statistics, alerts: pipeline.alerts, store,
+  settings: () => statisticsSettings(loadSetup(store)), timezone: () => cfg.limits.timezone,
+});
+// stündlich nachsehen, ob Wochenbericht oder Tagesprüfung fällig sind; die Demo meldet nichts von selbst
+const reportJob = wiring.demo ? null : new Cron("5 * * * *", { protect: true }, async () => {
+  if (!cfg.wp.url) return;
+  await reporter.tick().catch((err) => console.error(`[Statistik] Fehler: ${message(err)}`));
+});
+
+const IGNORED = "statistics_ignored_queries";
+const ignoredQueries = () => JSON.parse(store.getSetting(IGNORED) ?? "[]") as string[];
+
+/** Beitragsadresse → wann der SEO-Titel zuletzt geändert wurde; Google braucht danach Wochen */
+const SEO_CHANGED = "seo_titles_changed";
+const seoChanged = () => JSON.parse(store.getSetting(SEO_CHANGED) ?? "{}") as Record<string, string>;
+
+const rangeOf = (c: { req: { query(k: string): string | undefined } }): StatisticsRange => {
+  const range = Number(c.req.query("days") ?? 30) as StatisticsRange;
+  if (!STATISTICS_RANGES.includes(range)) throw new HTTPException(400, { message: `days muss ${STATISTICS_RANGES.join(", ")} sein` });
+  return range;
+};
 
 const app = new Hono();
 
 // Dashboard-Passwort (Benutzer „admin“) – jede Anfrage liest den aktuellen Stand, ändern wirkt sofort
-app.use("*", (c, next) => (cfg.server.password ? basicAuth({ username: "admin", password: cfg.server.password })(c, next) : next()));
+// Die macOS-App meldet sich mit ihrem eigenen Zufallswert an (Benutzer „app“), sie fragt nie nach dem Passwort.
+const appUser = appToken ? [{ username: "app", password: appToken }] : [];
+app.use("*", (c, next) => (cfg.server.password ? basicAuth({ username: "admin", password: cfg.server.password }, ...appUser)(c, next) : next()));
 
 app.onError((err, c) => {
   // Anmeldung (Dashboard-Passwort) & Co.: Hono liefert die passende Antwort samt Passwort-Abfrage im Browser
@@ -236,6 +301,8 @@ const api = new Hono()
   .get("/wp/categories", async (c) => c.json(await pipeline.categories()))
   // WordPress-Mediathek: freie Suche (?search=…&page=…)
   .get("/wp/media", async (c) => c.json(await pipeline.searchMedia(c.req.query("search") ?? "", Math.max(1, Number(c.req.query("page")) || 1))))
+  // veröffentlichte Beiträge durchsuchen (?search=…)
+  .get("/wp/posts", async (c) => c.json(await pipeline.searchPosts(c.req.query("search") ?? "")))
   // Stil-Regelwerk: eigene Fassung bearbeiten, die Datei bleibt Vorlage
   .get("/regelwerk", (c) => c.json(wiring.regelwerk.state()))
   .put("/regelwerk", async (c) => c.json(wiring.regelwerk.save(((await c.req.json()) as { text: string }).text ?? "")))
@@ -312,6 +379,22 @@ const api = new Hono()
   .post("/mails/:uid/preview", async (c) => c.json(await pipeline.preview(uid(c), c.req.query("refresh") === "1")))
   .put("/mails/:uid/draft", async (c) => c.json(pipeline.saveDraft(uid(c), ArticleSchema.parse(await c.req.json()))))
   .post("/mails/:uid/publish", async (c) => c.json(await pipeline.publish(uid(c))))
+  // passende veröffentlichte Beiträge zum gespeicherten Entwurf
+  .get("/mails/:uid/related", async (c) => c.json(await pipeline.relatedPosts(uid(c))))
+  .post("/mails/:uid/social", async (c) => c.json(await pipeline.social(uid(c))))
+  // veröffentlichten Beitrag aktualisieren: vorschlagen, bearbeiten, verwerfen, freigeben
+  .get("/mails/:uid/update", async (c) => c.json(await pipeline.postUpdate(uid(c))))
+  .post("/mails/:uid/update", async (c) => {
+    const { postId } = (await c.req.json()) as { postId?: unknown };
+    if (!Number.isInteger(postId)) return c.json({ error: "Beitrag fehlt" }, 400);
+    return c.json(await pipeline.createPostUpdate(uid(c), postId as number));
+  })
+  .put("/mails/:uid/update", async (c) => c.json(await pipeline.savePostUpdate(uid(c), await c.req.json())))
+  .delete("/mails/:uid/update", (c) => {
+    pipeline.discardPostUpdate(uid(c));
+    return c.json({ ok: true });
+  })
+  .post("/mails/:uid/update/publish", async (c) => c.json(await pipeline.publishPostUpdate(uid(c))))
   .post("/mails/:uid/skip", async (c) => {
     await pipeline.skip(uid(c));
     return c.json({ ok: true });
@@ -324,6 +407,34 @@ const api = new Hono()
   .post("/run", async (c) => c.json(await pipeline.run()))
   .post("/suggest", async (c) => c.json(await pipeline.suggest()))
   .get("/log", (c) => c.json(store.recentLog()))
+  .get("/statistics", async (c) => c.json(await statistics.load(rangeOf(c), c.req.query("refresh") === "1")))
+  .get("/statistics/insights", async (c) => c.json({ ...(await statistics.insights(rangeOf(c), c.req.query("refresh") === "1")), ignored: ignoredQueries(), seoChanged: seoChanged() }))
+  // neuer SEO-Titel für einen Beitrag aus den SEO-Chancen: vorschlagen und freigeben
+  .post("/statistics/seo-titles", async (c) => {
+    const { link } = (await c.req.json()) as { link?: unknown };
+    const found = (await statistics.insights(rangeOf(c))).opportunities.filter((o) => o.link === link);
+    if (!found.length) return c.json({ error: "Der Beitrag steht nicht mehr unter den SEO-Chancen. Bitte die Statistik aktualisieren." }, 404);
+    return c.json(await pipeline.seoProposal(found[0]!.link, found.map((o) => o.query)));
+  })
+  .put("/statistics/seo-titles", async (c) => {
+    const body = (await c.req.json()) as { link: string };
+    await pipeline.publishSeo(body);
+    store.setSetting(SEO_CHANGED, JSON.stringify({ ...seoChanged(), [body.link]: new Date().toISOString() }));
+    return c.json(seoChanged());
+  })
+  // Suchbegriff aus den SEO-Chancen ausblenden oder zurückholen
+  .put("/statistics/ignored", async (c) => {
+    const { query, ignored } = (await c.req.json()) as { query?: unknown; ignored?: unknown };
+    if (typeof query !== "string" || !query) return c.json({ error: "Suchbegriff fehlt" }, 400);
+    const next = new Set(ignoredQueries());
+    if (ignored) next.add(query);
+    else next.delete(query);
+    store.setSetting(IGNORED, JSON.stringify([...next]));
+    return c.json([...next]);
+  })
+  .get("/statistics/speed", (c) => c.json(pageSpeed.last()))
+  .post("/statistics/speed", async (c) => c.json(await pageSpeed.measure(await speedPages())))
+  .post("/statistics/report", async (c) => c.json(await reporter.sendNow()))
   .get("/mails/:uid/trace", (c) => c.json(store.getTrace(uid(c))))
   // Anbieter (Ollama, MLX, Claude) und ihre Modelle; ?provider= zeigt einen anderen als den aktiven
   .get("/llm/models", async (c) => {
@@ -460,6 +571,7 @@ app.get("*", serveStatic({ path: "./web/dist/index.html" }));
 console.log(`Dashboard: http://${cfg.server.host}:${cfg.server.port}`);
 console.log(`Vorschläge: „${cfg.limits.suggestSchedule}“ – nächster ${at(suggestJob)}`);
 console.log(kalenderJob ? `Konzertkalender: „${kalenderCfg.schedule}“ – nächster ${at(kalenderJob)}` : "Konzertkalender: nur von Hand");
+if (reportJob) console.log("Statistik: Wochenbericht montags ab 8 Uhr, Warnungen täglich ab 9 Uhr (abschaltbar)");
 console.log("Veröffentlichen: nur nach deiner Freigabe im Dashboard");
 
 export default {
